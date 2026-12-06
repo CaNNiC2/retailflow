@@ -98,3 +98,21 @@ def test_dbt_results_are_recorded(demo):
     assert rows.get("fail", 0) == 0 and rows.get("error", 0) == 0
     assert rows["pass"] > 50
     assert rows["warn"] > 0  # source tests flag the raw duplicates and bad spellings
+
+
+@pytest.mark.parametrize("page", ["business_overview", "data_quality", "pipeline_operations"])
+def test_dashboard_pages_render(demo, monkeypatch, page):
+    """Each dashboard page runs against the built marts without raising an exception."""
+    import sys
+
+    from streamlit.testing.v1 import AppTest
+
+    settings, _ = demo
+    if not settings.duckdb_path.exists():
+        pytest.skip("run together with test_initial_then_incremental_run, which builds the data")
+    monkeypatch.setenv("RETAILFLOW_MODE", "demo")
+    monkeypatch.setenv("RETAILFLOW_DUCKDB_PATH", str(settings.duckdb_path))
+    sys.modules.pop("dashboard.data", None)  # re-read settings for this database
+    app = AppTest.from_file(f"../../dashboard/views/{page}.py", default_timeout=60).run()
+    assert not app.exception, [e.value for e in app.exception]
+    assert app.metric, "page rendered no KPIs"
