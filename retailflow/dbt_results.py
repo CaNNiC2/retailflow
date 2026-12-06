@@ -26,6 +26,20 @@ COLUMNS = [
 ]
 
 
+def node_name(unique_id: str) -> str:
+    """Readable name from a dbt unique_id.
+
+    Generic tests end in a hash (test.pkg.unique_fct_sales_transaction_id.5f2a1c), so the
+    name is the third part; sources keep their source name (source.pkg.raw.sales -> raw.sales).
+    """
+    parts = unique_id.split(".")
+    if parts[0] == "test":
+        return parts[2]
+    if parts[0] == "source":
+        return ".".join(parts[2:])
+    return parts[-1]
+
+
 def parse_results(path: Path) -> list[tuple]:
     """Flatten a dbt run_results.json or sources.json file into rows for DBT_RUN_RESULTS."""
     data = json.loads(path.read_text())
@@ -48,7 +62,7 @@ def parse_results(path: Path) -> list[tuple]:
                 generated_at,
                 unique_id,
                 resource_type,
-                unique_id.split(".")[-1],
+                node_name(unique_id),
                 result["status"],
                 result.get("failures"),
                 round(float(result.get("execution_time") or 0), 3),
