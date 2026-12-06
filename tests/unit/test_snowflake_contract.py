@@ -135,3 +135,15 @@ def test_row_count_mismatch_rolls_back(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="row count mismatch"):
         loader.load_file("sales", path, "b-1", record)
     assert holder["conn"].log[-1][0] == "ROLLBACK"
+
+
+def test_fault_after_copy_rolls_back_without_ledger_update(monkeypatch, tmp_path):
+    loader, holder = _loader(monkeypatch, rows_loaded=2)
+    monkeypatch.setenv("RETAILFLOW_FAULT", "after_copy")
+    path = tmp_path / "sales_2025_01.csv"
+    path.write_text("x")
+    record = {"checksum": "a" * 64, "file_name": path.name, "entity": "sales", "rows_in_file": 2}
+    with pytest.raises(RuntimeError, match="simulated failure"):
+        loader.load_file("sales", path, "b-1", record)
+    kinds = [sql.split()[0].upper() for sql, _ in holder["conn"].log]
+    assert kinds == ["PUT", "BEGIN", "COPY", "ROLLBACK"]

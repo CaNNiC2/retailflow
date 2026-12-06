@@ -9,12 +9,26 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Protocol
 
 from retailflow.config import SnowflakeConfig
 from retailflow.schemas import METADATA_COLUMNS, SOURCE_COLUMNS
 from retailflow.warehouse import ensure_duckdb_objects, utcnow
+
+
+class SimulatedFailure(RuntimeError):
+    """Raised by the fault-injection hook used in failure scenarios and tests."""
+
+
+def fault_point(name: str) -> None:
+    """Fail on purpose at a named point when RETAILFLOW_FAULT names it (scenarios, tests).
+
+    Points: after_copy (rows inserted, ledger not yet updated, inside the transaction).
+    """
+    if os.environ.get("RETAILFLOW_FAULT") == name:
+        raise SimulatedFailure(f"simulated failure at {name}")
 
 
 class Loader(Protocol):
@@ -124,6 +138,7 @@ class DuckDBLoader:
                 raise RuntimeError(
                     f"row count mismatch: file={record['rows_in_file']} loaded={rows}"
                 )
+            fault_point("after_copy")
             self.con.execute(
                 MERGE_FILE_SQL.format(p="?"),
                 _record_params(record | {"rows_loaded": rows, "status": "LOADED"}),
@@ -227,6 +242,7 @@ class SnowflakeLoader:
                     f"row count mismatch: file={record['rows_in_file']} "
                     f"loaded={rows} copy_result={results}"
                 )
+            fault_point("after_copy")
             self._execute(
                 MERGE_FILE_SQL.format(p="%s"),
                 _record_params(record | {"rows_loaded": rows, "status": "LOADED"}),
