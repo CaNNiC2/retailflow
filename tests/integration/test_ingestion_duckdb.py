@@ -83,6 +83,22 @@ def test_bad_file_is_rejected_without_blocking_good_files(tmp_path, loader):
     assert run == ("PARTIAL", 1)
 
 
+def test_known_rejected_file_is_skipped_and_its_fix_is_loaded(tmp_path, loader):
+    """A rejected file alerts once; later runs skip the same content until it is fixed."""
+    landing = tmp_path / "landing"
+    generate(GeneratorConfig(**SMALL), "initial", landing)
+    broken = landing / "sales_extra.csv"
+    broken.write_text("transaction_id,amount\nT1,5\n")
+    assert run_ingestion(landing, loader).status == "PARTIAL"
+    again = run_ingestion(landing, loader)
+    assert again.status == "SUCCESS" and again.failed == 0
+    header = (landing / "sales_2025_01.csv").read_text().splitlines()[0]
+    row = (landing / "sales_2025_01.csv").read_text().splitlines()[1]
+    broken.write_text(f"{header}\n{row.replace(row.split(',')[0], 'TFIX0001', 1)}\n")
+    fixed = run_ingestion(landing, loader)
+    assert fixed.loaded_files == ["sales_extra.csv"] and fixed.status == "SUCCESS"
+
+
 def test_failed_load_rolls_back_and_can_be_retried(tmp_path, loader, monkeypatch):
     landing = tmp_path / "landing"
     generate(GeneratorConfig(**SMALL), "initial", landing)

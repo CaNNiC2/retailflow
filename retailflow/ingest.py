@@ -97,9 +97,17 @@ def run_ingestion(landing_dir: Path, loader: Loader, run_id: str | None = None) 
 def _process_file(path: Path, loader: Loader, summary: RunSummary) -> None:
     checksum = file_checksum(path)
     ctx = {"run_id": summary.run_id, "file": path.name, "checksum": checksum[:12]}
-    if loader.is_file_loaded(checksum):
+    status = loader.file_status(checksum)
+    if status == "LOADED":
         summary.skipped += 1
         log.info("file_skipped_already_loaded", extra=ctx)
+        return
+    if status == "REJECTED":
+        # Same content as a file already rejected and alerted on: it would fail validation the
+        # same way. Skip it so one bad delivery does not fail every later run. A corrected file
+        # has different content (a new checksum) and is processed normally.
+        summary.skipped += 1
+        log.warning("file_skipped_already_rejected", extra=ctx)
         return
 
     validation = validate_file(path)

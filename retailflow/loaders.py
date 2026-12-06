@@ -36,7 +36,7 @@ class Loader(Protocol):
 
     def start_run(self, run_id: str) -> None: ...
     def finish_run(self, run_id: str, status: str, counts: dict, error: str | None) -> None: ...
-    def is_file_loaded(self, checksum: str) -> bool: ...
+    def file_status(self, checksum: str) -> str | None: ...
     def load_file(self, entity: str, path: Path, batch_id: str, record: dict) -> int: ...
     def record_file(self, record: dict) -> None: ...
     def close(self) -> None: ...
@@ -110,12 +110,12 @@ class DuckDBLoader:
             ],
         )
 
-    def is_file_loaded(self, checksum: str) -> bool:
+    def file_status(self, checksum: str) -> str | None:
+        """Ledger status of a file content (LOADED, REJECTED, FAILED) or None if never seen."""
         row = self.con.execute(
-            "SELECT 1 FROM ops.ingestion_files WHERE checksum = ? AND status = 'LOADED'",
-            [checksum],
+            "SELECT status FROM ops.ingestion_files WHERE checksum = ?", [checksum]
         ).fetchone()
-        return row is not None
+        return row[0] if row else None
 
     def load_file(self, entity: str, path: Path, batch_id: str, record: dict) -> int:
         """Bulk-load one CSV and record it in the ledger in a single transaction."""
@@ -202,12 +202,12 @@ class SnowflakeLoader:
             ],
         )
 
-    def is_file_loaded(self, checksum: str) -> bool:
+    def file_status(self, checksum: str) -> str | None:
         cur = self._execute(
-            "SELECT 1 FROM OPS.INGESTION_FILES WHERE checksum = %s AND status = 'LOADED'",
-            [checksum],
+            "SELECT status FROM OPS.INGESTION_FILES WHERE checksum = %s", [checksum]
         )
-        return cur.fetchone() is not None
+        row = cur.fetchone()
+        return row[0] if row else None
 
     def load_file(self, entity: str, path: Path, batch_id: str, record: dict) -> int:
         # One stage folder per load attempt. The file ledger, updated in the same transaction
