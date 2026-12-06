@@ -1,6 +1,12 @@
 -- Invalid transactions, kept with the reason and original values so they can be fixed at the
--- source and reprocessed. Nothing is silently discarded.
-{{ config(materialized='table') }}
+-- source and reprocessed. Nothing is silently discarded. On Snowflake, dbt grants the analyst
+-- role SELECT on this one table so the dashboard can show it without access to the rest of
+-- the INTERMEDIATE schema.
+{{ config(
+    materialized='table',
+    grants=({'select': [env_var('SNOWFLAKE_ANALYST_ROLE', 'RETAILFLOW_ANALYST')]}
+            if target.type == 'snowflake' else {})
+) }}
 
 select
     transaction_id,
