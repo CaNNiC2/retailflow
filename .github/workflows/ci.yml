@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, unit and local integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RETAILFLOW_MODE: demo
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Unit tests
+        run: pytest tests/unit
+
+      - name: Local integration tests (generator, ingestion, dbt build and dashboard on DuckDB)
+        run: pytest tests/integration
+
+      - name: Compile dbt project for the Snowflake target (no connection is made)
+        working-directory: dbt
+        env:
+          DBT_PROFILES_DIR: .
+          SNOWFLAKE_ACCOUNT: ci-placeholder
+          SNOWFLAKE_USER: ci-placeholder
+          SNOWFLAKE_PRIVATE_KEY_PATH: /dev/null
+          SNOWFLAKE_WAREHOUSE: RETAILFLOW_WH
+          SNOWFLAKE_DATABASE: RETAILFLOW
+        run: dbt parse --target snowflake
