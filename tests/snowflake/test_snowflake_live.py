@@ -51,7 +51,13 @@ def test_loader_role_sees_raw_and_ops_objects(sf):
         ops = {r[1] for r in _rows(conn, f"SHOW TABLES IN SCHEMA {sf.database}.OPS")}
         stages = {r[1] for r in _rows(conn, f"SHOW STAGES IN SCHEMA {sf.database}.RAW")}
     assert {"STORES", "PRODUCTS", "CUSTOMERS", "SALES"} <= raw
-    assert {"INGESTION_RUNS", "INGESTION_FILES", "DBT_RUN_RESULTS"} <= ops
+    assert {
+        "INGESTION_RUNS",
+        "INGESTION_FILES",
+        "DBT_RUN_RESULTS",
+        "PIPELINE_RUNS",
+        "PIPELINE_LOCK",
+    } <= ops
     assert "LANDING_STAGE" in stages
 
 

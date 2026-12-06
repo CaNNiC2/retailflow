@@ -37,7 +37,7 @@ OPS_TABLES_DDL = [
         node_name VARCHAR, status VARCHAR, failures INTEGER, execution_time_s DOUBLE,
         message VARCHAR)""",
     """CREATE TABLE IF NOT EXISTS ops.pipeline_runs (
-        run_id VARCHAR NOT NULL, mode VARCHAR, trigger VARCHAR, status VARCHAR,
+        run_id VARCHAR NOT NULL, mode VARCHAR, triggered_by VARCHAR, status VARCHAR,
         started_at TIMESTAMP, finished_at TIMESTAMP, duration_s DOUBLE,
         ingestion_status VARCHAR, files_loaded INTEGER, rows_loaded BIGINT,
         dbt_build_rc INTEGER, freshness_rc INTEGER, dbt_attempts INTEGER,

@@ -92,3 +92,31 @@ CREATE TABLE IF NOT EXISTS OPS.DBT_RUN_RESULTS (
   execution_time_s FLOAT,
   message VARCHAR
 );
+
+-- One row per pipeline run (ingestion + dbt), written by retailflow.pipeline.
+-- "triggered_by" rather than "trigger": TRIGGER is a reserved word in Snowflake.
+CREATE TABLE IF NOT EXISTS OPS.PIPELINE_RUNS (
+  run_id VARCHAR NOT NULL,
+  mode VARCHAR,
+  triggered_by VARCHAR,       -- cli | schedule | manual
+  status VARCHAR,             -- RUNNING | SUCCESS | PARTIAL | FAILED | SKIPPED
+  started_at TIMESTAMP_NTZ,
+  finished_at TIMESTAMP_NTZ,
+  duration_s FLOAT,
+  ingestion_status VARCHAR,
+  files_loaded NUMBER,
+  rows_loaded NUMBER,
+  dbt_build_rc NUMBER,
+  freshness_rc NUMBER,
+  dbt_attempts NUMBER,
+  failed_step VARCHAR,        -- lock | ingestion | source_freshness | dbt_build
+  error_message VARCHAR
+);
+
+-- Single-row lease lock: a run claims it with one UPDATE, so two runs never overlap.
+-- A lock older than RETAILFLOW_LOCK_STALE_AFTER_S (crashed run) can be taken over.
+CREATE TABLE IF NOT EXISTS OPS.PIPELINE_LOCK (
+  lock_name VARCHAR NOT NULL,
+  run_id VARCHAR,
+  acquired_at TIMESTAMP_NTZ
+);

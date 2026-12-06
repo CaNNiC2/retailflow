@@ -52,7 +52,7 @@ def release_lock(wh: Warehouse, run_id: str) -> None:
 
 def start_run(wh: Warehouse, run: dict) -> None:
     wh.execute(
-        "INSERT INTO ops.pipeline_runs (run_id, mode, trigger, status, started_at) "
+        "INSERT INTO ops.pipeline_runs (run_id, mode, triggered_by, status, started_at) "
         "VALUES (?, ?, ?, ?, ?)",
         [run["run_id"], run["mode"], run["trigger"], "RUNNING", run["started_at"]],
     )
