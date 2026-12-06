@@ -1,7 +1,15 @@
 -- One row per data quality measure, for the dashboard and for reconciliation tests.
--- Invariant: raw_rows = duplicate_rows_removed + quarantined_rows + valid_rows_in_fct.
+-- Invariant: raw_rows = duplicate_rows_removed + rows_replaced_by_corrections
+--                      + quarantined_rows + valid_rows_in_fct.
+-- A quarantine correction is delivered as a new copy of the transaction, so the copy it
+-- replaces is counted separately from source-system duplicates.
 with raw_rows as (
     select count(*) as n from {{ ref('stg_sales') }}
+),
+
+corrections as (
+    select count(*) as n from {{ ref('stg_sales') }}
+    where _source_file like '{{ var("correction_file_prefix", "sales_correction_") }}%'
 ),
 
 deduplicated as (
@@ -18,8 +26,10 @@ valid as (
 
 select 'volume' as check_group, 'raw_rows' as measure, n as record_count from raw_rows
 union all
-select 'duplicates', 'duplicate_rows_removed', raw_rows.n - deduplicated.n
-from raw_rows cross join deduplicated
+select 'duplicates', 'duplicate_rows_removed', raw_rows.n - deduplicated.n - corrections.n
+from raw_rows cross join deduplicated cross join corrections
+union all
+select 'quarantine', 'rows_replaced_by_corrections', n from corrections
 union all
 select 'volume', 'unique_transactions', n from deduplicated
 union all
