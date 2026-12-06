@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
+from pathlib import Path
 
 from retailflow.warehouse import Warehouse, utcnow
 
@@ -84,3 +85,53 @@ def finish_run(wh: Warehouse, run: dict) -> None:
 def record_skipped_run(wh: Warehouse, run: dict) -> None:
     start_run(wh, run)
     finish_run(wh, run)
+
+
+HISTORY_COLUMNS = [
+    "started_at",
+    "triggered_by",
+    "mode",
+    "status",
+    "duration_s",
+    "files_loaded",
+    "rows_loaded",
+    "dbt_attempts",
+    "failed_step",
+    "error_message",
+]
+
+
+def recent_runs(wh: Warehouse, limit: int = 10) -> list[dict]:
+    rows = wh.fetchall(
+        f"SELECT {', '.join(HISTORY_COLUMNS)} FROM ops.pipeline_runs "
+        "ORDER BY started_at DESC LIMIT ?",
+        [limit],
+    )
+    return [dict(zip(HISTORY_COLUMNS, row, strict=True)) for row in rows]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print recent pipeline runs as a Markdown table (used in the GitHub Actions summary)."""
+    import argparse
+    import json
+
+    from retailflow.config import load_settings
+
+    parser = argparse.ArgumentParser(description="Show recent pipeline runs")
+    parser.add_argument("--last", type=int, default=10)
+    parser.add_argument("--json", type=Path, help="also write the runs to this JSON file")
+    args = parser.parse_args(argv)
+    with Warehouse(load_settings(), component="run_history") as wh:
+        runs = recent_runs(wh, args.last)
+    if args.json:
+        args.json.write_text(json.dumps(runs, indent=2, default=str))
+    print("| " + " | ".join(HISTORY_COLUMNS) + " |")
+    print("|" + " --- |" * len(HISTORY_COLUMNS))
+    for run in runs:
+        cells = ["" if v is None else str(v).replace("|", "/")[:120] for v in run.values()]
+        print("| " + " | ".join(cells) + " |")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

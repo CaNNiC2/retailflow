@@ -51,3 +51,15 @@ def test_only_dbt_errors_with_connection_messages_are_retried():
     assert not is_transient_dbt_failure([sql_error])
     assert not is_transient_dbt_failure([timeout, test_fail])
     assert not is_transient_dbt_failure([])
+
+
+def test_recent_runs_newest_first(settings):
+    with Warehouse(settings) as wh:
+        for i in range(3):
+            run = {"run_id": f"r{i}", "mode": "demo", "trigger": "schedule", "started_at": utcnow()}
+            run_tracking.start_run(wh, run)
+            run.update(status="SUCCESS", duration_s=float(i))
+            run_tracking.finish_run(wh, run)
+        runs = run_tracking.recent_runs(wh, limit=2)
+    assert [r["duration_s"] for r in runs] == [2.0, 1.0]
+    assert runs[0]["triggered_by"] == "schedule"
