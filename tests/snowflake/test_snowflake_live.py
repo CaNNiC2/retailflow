@@ -1,0 +1,105 @@
+"""Live checks against a real Snowflake account. Never run in CI.
+
+They are skipped unless RETAILFLOW_SNOWFLAKE_TESTS=1 and the Snowflake variables from
+.env.example are set, and the setup scripts in snowflake/ have been run. They only read
+metadata and stage one file under a _tests/ prefix that they remove again, so RAW and
+MARTS data stay untouched.
+
+    RETAILFLOW_SNOWFLAKE_TESTS=1 pytest -m snowflake
+"""
+
+import os
+import subprocess
+
+import pytest
+
+from retailflow.config import PROJECT_ROOT, load_settings
+
+pytestmark = [
+    pytest.mark.snowflake,
+    pytest.mark.skipif(
+        os.environ.get("RETAILFLOW_SNOWFLAKE_TESTS") != "1",
+        reason="Snowflake tests are opt-in: set RETAILFLOW_SNOWFLAKE_TESTS=1 and credentials",
+    ),
+]
+
+
+@pytest.fixture(scope="module")
+def sf():
+    settings = load_settings(env={**os.environ, "RETAILFLOW_MODE": "snowflake"})
+    return settings.snowflake
+
+
+def _connect(sf, role):
+    import snowflake.connector
+
+    return snowflake.connector.connect(
+        **sf.connect_kwargs(role),
+        session_parameters={"QUERY_TAG": '{"app": "retailflow", "component": "tests"}'},
+    )
+
+
+def _rows(conn, sql):
+    cur = conn.cursor()
+    cur.execute(sql)
+    return cur.fetchall()
+
+
+def test_loader_role_sees_raw_and_ops_objects(sf):
+    with _connect(sf, sf.loader_role) as conn:
+        raw = {r[1] for r in _rows(conn, f"SHOW TABLES IN SCHEMA {sf.database}.RAW")}
+        ops = {r[1] for r in _rows(conn, f"SHOW TABLES IN SCHEMA {sf.database}.OPS")}
+        stages = {r[1] for r in _rows(conn, f"SHOW STAGES IN SCHEMA {sf.database}.RAW")}
+    assert {"STORES", "PRODUCTS", "CUSTOMERS", "SALES"} <= raw
+    assert {"INGESTION_RUNS", "INGESTION_FILES", "DBT_RUN_RESULTS"} <= ops
+    assert "LANDING_STAGE" in stages
+
+
+def test_warehouse_is_cost_controlled(sf):
+    with _connect(sf, sf.loader_role) as conn:
+        cur = conn.cursor()
+        cur.execute(f"SHOW WAREHOUSES LIKE '{sf.warehouse}'")
+        row = dict(zip([d[0] for d in cur.description], cur.fetchone(), strict=False))
+    assert row["size"].upper() in {"X-SMALL", "XSMALL"}
+    assert int(row["auto_suspend"]) <= 60
+    assert row["auto_resume"] == "true"
+    assert row["resource_monitor"] == "RETAILFLOW_RM"
+
+
+def test_analyst_role_cannot_read_raw(sf):
+    """Least privilege: the dashboard role reads MARTS and OPS only."""
+    import snowflake.connector
+
+    with _connect(sf, sf.analyst_role) as conn:
+        _rows(conn, f"SELECT COUNT(*) FROM {sf.database}.OPS.INGESTION_RUNS")
+        with pytest.raises(snowflake.connector.errors.ProgrammingError):
+            _rows(conn, f"SELECT COUNT(*) FROM {sf.database}.RAW.SALES")
+
+
+def test_put_and_read_from_landing_stage(sf, tmp_path):
+    """PUT a file to the landing stage under a _tests/ prefix, read it back, then remove it."""
+    csv = tmp_path / "stage_check.csv"
+    csv.write_text("store_id,store_name\nS999,Test store\n")
+    with _connect(sf, sf.loader_role) as conn:
+        _rows(conn, f"USE SCHEMA {sf.database}.RAW")
+        try:
+            _rows(conn, f"PUT 'file://{csv.as_posix()}' @LANDING_STAGE/_tests/ OVERWRITE=TRUE")
+            rows = _rows(
+                conn,
+                "SELECT $1, $2 FROM @LANDING_STAGE/_tests/ (FILE_FORMAT => 'CSV_FORMAT')",
+            )
+        finally:
+            _rows(conn, "REMOVE @LANDING_STAGE/_tests/")
+    assert rows == [("S999", "Test store")]
+
+
+def test_dbt_can_connect_to_snowflake():
+    env = {**os.environ, "DBT_PROFILES_DIR": str(PROJECT_ROOT / "dbt")}
+    result = subprocess.run(
+        ["dbt", "debug", "--target", "snowflake"],
+        cwd=PROJECT_ROOT / "dbt",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout[-2000:]
