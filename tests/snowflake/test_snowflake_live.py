@@ -57,6 +57,7 @@ def test_loader_role_sees_raw_and_ops_objects(sf):
         "DBT_RUN_RESULTS",
         "PIPELINE_RUNS",
         "PIPELINE_LOCK",
+        "QUARANTINE_CORRECTIONS",
     } <= ops
     assert "LANDING_STAGE" in stages
 

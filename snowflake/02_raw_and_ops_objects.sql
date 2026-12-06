@@ -120,3 +120,17 @@ CREATE TABLE IF NOT EXISTS OPS.PIPELINE_LOCK (
   run_id VARCHAR,
   acquired_at TIMESTAMP_NTZ
 );
+
+-- Audit trail of quarantine corrections (python -m retailflow.quarantine apply).
+-- One row per corrected transaction; the corrected values themselves are delivered as a
+-- normal landing file (correction_file), so RAW keeps every version of the record.
+CREATE TABLE IF NOT EXISTS OPS.QUARANTINE_CORRECTIONS (
+  correction_id VARCHAR NOT NULL,
+  transaction_id VARCHAR NOT NULL,
+  original_issue VARCHAR,        -- dq_issue of the record that was corrected
+  original_source_file VARCHAR,
+  correction_file VARCHAR,       -- sales_correction_<timestamp>.csv
+  reason VARCHAR,
+  corrected_by VARCHAR,
+  submitted_at TIMESTAMP_NTZ
+);

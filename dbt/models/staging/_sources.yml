@@ -48,3 +48,20 @@ sources:
         description: The 25 RetailFlow stores.
         config:
           freshness: null
+
+  - name: ops
+    description: Pipeline metadata written by the Python code (see snowflake/02_raw_and_ops_objects.sql).
+    database: "{{ target.database }}"
+    schema: ops
+    tables:
+      - name: quarantine_corrections
+        description: >
+          Audit trail of quarantine corrections, one row per corrected transaction, written by
+          `python -m retailflow.quarantine apply` before the correction file is released.
+        columns:
+          - name: correction_id
+            data_tests: [unique, not_null]
+          - name: transaction_id
+            data_tests: [not_null]
+      - name: ingestion_files
+        description: File ledger (one row per distinct file content), written by the ingestion.

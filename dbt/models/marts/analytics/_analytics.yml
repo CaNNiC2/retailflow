@@ -48,3 +48,15 @@ models:
     columns:
       - name: measure
         data_tests: [unique, not_null]
+  - name: mart_quarantine_corrections
+    description: >
+      Audit trail of quarantine corrections with each transaction's current status
+      (published, pending_load, still_quarantined).
+    columns:
+      - name: correction_id
+        data_tests: [unique, not_null]
+      - name: current_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [published, pending_load, still_quarantined, superseded]
