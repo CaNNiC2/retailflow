@@ -14,6 +14,8 @@ vars:
   # Calendar range for dim_date; covers the synthetic data with room for late arrivals.
   date_spine_start: "2024-01-01"
   date_spine_end: "2027-01-01"
+  # fct_sales reprocesses rows loaded up to this many hours before its newest row.
+  incremental_lookback_hours: 72
 
 models:
   retailflow:

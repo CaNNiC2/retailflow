@@ -1,7 +1,10 @@
 {#
   Sales fact, one row per valid transaction. Incremental:
-  - only rows loaded since the last run are processed (filter on _loaded_at, not on the
-    transaction date, so late-arriving transactions from old months are still picked up);
+  - only rows loaded recently are processed (filter on _loaded_at, not on the transaction
+    date, so late-arriving transactions from old months are still picked up). The filter
+    looks back `incremental_lookback_hours` before the latest row already in the table, so a
+    row whose _loaded_at is slightly older than that maximum (clock skew, a load committed
+    while dbt was running) is not skipped. Reprocessing is safe because of the unique key;
   - unique_key = transaction_id, so a re-sent transaction updates its row instead of
     being counted twice (MERGE on Snowflake, delete+insert on DuckDB).
 #}
@@ -16,7 +19,10 @@ with valid_sales as (
     select * from {{ ref('int_sales_validated') }}
     where is_valid
     {% if is_incremental() %}
-      and _loaded_at > (select max(_loaded_at) from {{ this }})
+      and _loaded_at > (
+          select {{ dbt.dateadd('hour', -var('incremental_lookback_hours'), 'max(_loaded_at)') }}
+          from {{ this }}
+      )
     {% endif %}
 ),
 
