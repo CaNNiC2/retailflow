@@ -19,6 +19,7 @@
     post_hook="delete from {{ this }} where transaction_id in (select transaction_id
                from {{ ref('int_sales_validated') }} where not is_valid)"
 ) }}
+{{ fault_point() }}
 
 with valid_sales as (
     select * from {{ ref('int_sales_validated') }}
