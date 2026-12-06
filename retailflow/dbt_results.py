@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from retailflow.config import PROJECT_ROOT, Settings, load_settings
+from retailflow.warehouse import Warehouse
 
 COLUMNS = [
     "invocation_id",
@@ -73,27 +74,13 @@ def parse_results(path: Path) -> list[tuple]:
 
 
 def store_results(settings: Settings, rows: list[tuple]) -> int:
+    """Append parsed results to OPS.DBT_RUN_RESULTS (transformer role on Snowflake)."""
     if not rows:
         return 0
-    placeholders = ", ".join(["{p}"] * len(COLUMNS))
+    placeholders = ", ".join(["?"] * len(COLUMNS))
     sql = f"INSERT INTO ops.dbt_run_results ({', '.join(COLUMNS)}) VALUES ({placeholders})"
-    if settings.is_demo:
-        from retailflow.loaders import DuckDBLoader  # creates ops tables if needed
-
-        loader = DuckDBLoader(settings.duckdb_path)
-        try:
-            loader.con.executemany(sql.format(p="?"), rows)
-        finally:
-            loader.close()
-    else:
-        import snowflake.connector
-
-        sf = settings.snowflake
-        with snowflake.connector.connect(
-            **sf.connect_kwargs(sf.transformer_role),
-            session_parameters={"QUERY_TAG": '{"app":"retailflow","component":"dbt_results"}'},
-        ) as conn:
-            conn.cursor().executemany(sql.format(p="%s"), rows)
+    with Warehouse(settings, role="transformer", component="dbt_results") as wh:
+        wh.executemany(sql, rows)
     return len(rows)
 
 

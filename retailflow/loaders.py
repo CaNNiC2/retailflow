@@ -9,16 +9,12 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
 from retailflow.config import SnowflakeConfig
 from retailflow.schemas import METADATA_COLUMNS, SOURCE_COLUMNS
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC).replace(tzinfo=None)
+from retailflow.warehouse import ensure_duckdb_objects, utcnow
 
 
 class Loader(Protocol):
@@ -74,30 +70,7 @@ class DuckDBLoader:
 
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.con = duckdb.connect(str(db_path))
-        self._create_objects()
-
-    def _create_objects(self) -> None:
-        c = self.con
-        c.execute("CREATE SCHEMA IF NOT EXISTS raw")
-        c.execute("CREATE SCHEMA IF NOT EXISTS ops")
-        for entity, cols in SOURCE_COLUMNS.items():
-            col_sql = ", ".join(f"{col} VARCHAR" for col in cols)
-            c.execute(
-                f"CREATE TABLE IF NOT EXISTS raw.{entity} ({col_sql}, _batch_id VARCHAR, "
-                "_source_file VARCHAR, _source_row BIGINT, _loaded_at TIMESTAMP)"
-            )
-        c.execute("""CREATE TABLE IF NOT EXISTS ops.ingestion_runs (
-            run_id VARCHAR NOT NULL, mode VARCHAR, started_at TIMESTAMP, finished_at TIMESTAMP,
-            status VARCHAR, files_seen INTEGER, files_loaded INTEGER, files_skipped INTEGER,
-            files_failed INTEGER, rows_loaded BIGINT, error_message VARCHAR)""")
-        c.execute("""CREATE TABLE IF NOT EXISTS ops.ingestion_files (
-            checksum VARCHAR NOT NULL, file_name VARCHAR, entity VARCHAR, run_id VARCHAR,
-            batch_id VARCHAR, status VARCHAR, rows_in_file BIGINT, rows_loaded BIGINT,
-            attempts INTEGER, error_message VARCHAR, updated_at TIMESTAMP)""")
-        c.execute("""CREATE TABLE IF NOT EXISTS ops.dbt_run_results (
-            invocation_id VARCHAR, generated_at TIMESTAMP, node_id VARCHAR, resource_type VARCHAR,
-            node_name VARCHAR, status VARCHAR, failures INTEGER, execution_time_s DOUBLE,
-            message VARCHAR)""")
+        ensure_duckdb_objects(self.con)
 
     def start_run(self, run_id: str) -> None:
         self.con.execute(
