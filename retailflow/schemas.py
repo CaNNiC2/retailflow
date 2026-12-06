@@ -2,7 +2,16 @@
 
 SOURCE_COLUMNS: dict[str, list[str]] = {
     "stores": ["store_id", "store_name", "city", "region", "opened_date", "store_size_sqm"],
-    "products": ["product_id", "product_name", "category", "brand", "unit_price", "unit_cost"],
+    # effective_from: the date a product version (price, cost, category) takes effect.
+    "products": [
+        "product_id",
+        "product_name",
+        "category",
+        "brand",
+        "unit_price",
+        "unit_cost",
+        "effective_from",
+    ],
     "customers": [
         "customer_id",
         "first_name",

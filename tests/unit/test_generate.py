@@ -4,7 +4,7 @@ import hashlib
 import pytest
 
 from retailflow.generate import GeneratorConfig, generate
-from retailflow.schemas import SOURCE_COLUMNS
+from retailflow.schemas import SOURCE_COLUMNS, entity_for_file
 
 SMALL = dict(transactions=3_000, customers=300, products=60, stores=5)
 
@@ -46,7 +46,7 @@ def test_default_volumes_match_spec(tmp_path):
 def test_files_have_expected_headers(tmp_path):
     written, _ = generate(GeneratorConfig(**SMALL), "all", tmp_path)
     for path in written:
-        entity = "sales" if path.name.startswith("sales") else path.stem
+        entity = entity_for_file(path.name)
         with path.open() as fh:
             assert next(csv.reader(fh)) == SOURCE_COLUMNS[entity]
 
@@ -79,11 +79,34 @@ def test_releases_split_initial_and_incremental(tmp_path):
     names_i = {p.name for p in initial}
     names_n = {p.name for p in incremental}
     assert {"stores.csv", "products.csv", "customers.csv"} <= names_i
-    assert names_n == {"sales_2025_12.csv", "sales_late_2025_12.csv"}
+    assert names_n == {"products_2025_12.csv", "sales_2025_12.csv", "sales_late_2025_12.csv"}
     assert not names_i & names_n
     late = _read(tmp_path / "n" / "sales_late_2025_12.csv")
     assert len({r["transaction_id"] for r in late}) == m.late_arriving
     assert all(not r["transaction_ts"].startswith("2025-12") for r in late)
+
+
+def test_product_changes_are_dated_and_used_by_later_sales(tmp_path):
+    """SCD2 source data: ~10% of products get a new version on Dec 1; December sales use it."""
+    _, m = generate(GeneratorConfig(**SMALL), "all", tmp_path)
+    first = {r["product_id"]: r for r in _read(tmp_path / "products.csv")}
+    changes = _read(tmp_path / "products_2025_12.csv")
+    assert len(changes) == m.products_repriced == SMALL["products"] // 10
+    assert all(r["effective_from"] == "2024-01-01" for r in first.values())
+    for row in changes:
+        assert row["effective_from"] == "2025-12-01"
+        assert float(row["unit_price"]) > float(first[row["product_id"]]["unit_price"])
+        assert float(row["unit_cost"]) < float(row["unit_price"])
+    new_price = {r["product_id"]: r["unit_price"] for r in changes}
+    december = [r for r in _read(tmp_path / "sales_2025_12.csv") if r["product_id"] in new_price]
+    november = [r for r in _read(tmp_path / "sales_2025_11.csv") if r["product_id"] in new_price]
+    clean = [r for r in december if r["unit_price"][:1].isdigit()]
+    assert clean and all(r["unit_price"] == new_price[r["product_id"]] for r in clean)
+    assert all(
+        r["unit_price"] == first[r["product_id"]]["unit_price"]
+        for r in november
+        if r["unit_price"][:1].isdigit()
+    )
 
 
 def test_rejects_invalid_config():

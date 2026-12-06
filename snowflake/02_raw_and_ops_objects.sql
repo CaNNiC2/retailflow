@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS RAW.STORES (
 
 CREATE TABLE IF NOT EXISTS RAW.PRODUCTS (
   product_id VARCHAR, product_name VARCHAR, category VARCHAR, brand VARCHAR,
-  unit_price VARCHAR, unit_cost VARCHAR,
+  unit_price VARCHAR, unit_cost VARCHAR, effective_from VARCHAR,
   _batch_id VARCHAR, _source_file VARCHAR, _source_row NUMBER, _loaded_at TIMESTAMP_NTZ
 );
 

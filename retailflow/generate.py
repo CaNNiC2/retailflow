@@ -19,7 +19,10 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from retailflow.config import load_settings
-from retailflow.schemas import SOURCE_COLUMNS
+from retailflow.schemas import SOURCE_COLUMNS, entity_for_file
+
+# Every product's first version is effective from this date (before any sale).
+INITIAL_EFFECTIVE_FROM = "2024-01-01"
 
 CATEGORIES = {
     # canonical name: (price range, inconsistent spellings seen in the source system)
@@ -135,6 +138,8 @@ class Manifest:
     late_arriving: int = 0
     format_issues: int = 0
     customers_with_missing_values: int = 0
+    products_repriced: int = 0
+    products_recategorised: int = 0
     files: dict[str, list[str]] = field(default_factory=dict)
 
     @property
@@ -200,8 +205,41 @@ class DatasetGenerator:
                     "brand": self.rng.choice(BRANDS),
                     "unit_price": f"{price:.2f}",
                     "unit_cost": f"{cost:.2f}",
+                    "effective_from": INITIAL_EFFECTIVE_FROM,
                 }
             )
+        return rows
+
+    def product_changes(self, products: list[dict]) -> list[dict]:
+        """New versions of ~10% of products, effective the first day of the last month.
+
+        Price and cost go up and about a quarter of them move to another category. This is
+        what the SCD2 product history is for: December sales use the new price and cost, while
+        earlier months keep the old ones. A separate random stream is used so the rest of the
+        dataset is unchanged by this feature.
+        """
+        rng = random.Random(self.cfg.seed * 7919 + 1)
+        effective = _add_months(self.cfg.start_date, self.cfg.months - 1).isoformat()
+        names = list(CATEGORIES)
+        changed = rng.sample(products, max(1, len(products) // 10))
+        rows = []
+        for p in sorted(changed, key=lambda r: r["product_id"]):
+            price = round(float(p["unit_price"]) * rng.uniform(1.03, 1.12), 2)
+            cost = round(min(float(p["unit_cost"]) * rng.uniform(1.0, 1.1), price * 0.9), 2)
+            category = p["category"]
+            if rng.random() < 0.25:
+                category = rng.choice([c for c in names if c.lower() != category.lower()])
+                self.manifest.products_recategorised += 1
+            rows.append(
+                p
+                | {
+                    "category": category,
+                    "unit_price": f"{price:.2f}",
+                    "unit_cost": f"{cost:.2f}",
+                    "effective_from": effective,
+                }
+            )
+        self.manifest.products_repriced = len(rows)
         return rows
 
     def customers(self) -> list[dict]:
@@ -228,8 +266,13 @@ class DatasetGenerator:
         return rows
 
     # ---- sales -----------------------------------------------------------
-    def sales(self, products: list[dict]) -> dict[str, list[dict]]:
-        """Return sales rows grouped by output file name."""
+    def sales(
+        self, products: list[dict], changes: list[dict] | None = None
+    ) -> dict[str, list[dict]]:
+        """Return sales rows grouped by output file name.
+
+        A sale is priced with the product version in effect on its date (see product_changes).
+        """
         cfg, rng, m = self.cfg, self.rng, self.manifest
         end_date = _add_months(cfg.start_date, cfg.months)
         span_seconds = int(
@@ -239,6 +282,8 @@ class DatasetGenerator:
             ).total_seconds()
         )
         price_by_product = {p["product_id"]: float(p["unit_price"]) for p in products}
+        new_price = {c["product_id"]: float(c["unit_price"]) for c in changes or []}
+        change_date = date.fromisoformat(changes[0]["effective_from"]) if changes else date.max
         product_ids = list(price_by_product)
         product_weights = [1 / (rank + 10) for rank in range(len(product_ids))]  # long tail
         store_weights = [rng.uniform(0.5, 1.5) for _ in range(cfg.stores)]
@@ -254,6 +299,9 @@ class DatasetGenerator:
         for n, ts in enumerate(timestamps, start=1):
             ts = ts.replace(hour=rng.randint(8, 21))  # store opening hours
             product_id = rng.choices(product_ids, weights=product_weights)[0]
+            price = price_by_product[product_id]
+            if ts.date() >= change_date:
+                price = new_price.get(product_id, price)
             store_idx = rng.choices(range(cfg.stores), weights=store_weights)[0]
             row = {
                 "transaction_id": f"T{n:07d}",
@@ -262,7 +310,7 @@ class DatasetGenerator:
                 "customer_id": f"C{rng.randint(1, cfg.customers):05d}",
                 "product_id": product_id,
                 "quantity": str(rng.choices([1, 2, 3, 4, 5], weights=[60, 22, 10, 5, 3])[0]),
-                "unit_price": f"{price_by_product[product_id]:.2f}",
+                "unit_price": f"{price:.2f}",
                 "discount_pct": rng.choices(["0", "0.05", "0.10", "0.20"], weights=[70, 15, 10, 5])[
                     0
                 ],
@@ -328,13 +376,20 @@ class DatasetGenerator:
             "products.csv": products,
             "customers.csv": self.customers(),
         }
-        files.update(self.sales(products))
+        changes = self.product_changes(products)
+        files.update(self.sales(products, changes))
+        last_month = _add_months(self.cfg.start_date, self.cfg.months - 1)
+        files[f"products_{last_month:%Y_%m}.csv"] = changes
         return files
 
     def releases(self, files: dict[str, list[dict]]) -> dict[str, list[str]]:
         """Split files into an initial delivery and a later incremental delivery."""
         last_month = _add_months(self.cfg.start_date, self.cfg.months - 1)
-        incremental = {f"sales_{last_month:%Y_%m}.csv", f"sales_late_{last_month:%Y_%m}.csv"}
+        incremental = {
+            f"products_{last_month:%Y_%m}.csv",
+            f"sales_{last_month:%Y_%m}.csv",
+            f"sales_late_{last_month:%Y_%m}.csv",
+        }
         initial = sorted(f for f in files if f not in incremental)
         return {"initial": initial, "incremental": sorted(f for f in files if f in incremental)}
 
@@ -343,7 +398,7 @@ def write_files(files: dict[str, list[dict]], names: list[str], output_dir: Path
     output_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for name in names:
-        entity = "sales" if name.startswith("sales") else name.removesuffix(".csv")
+        entity = entity_for_file(name)
         path = output_dir / name
         with path.open("w", newline="", encoding="utf-8") as fh:
             writer = csv.DictWriter(fh, fieldnames=SOURCE_COLUMNS[entity], lineterminator="\n")

@@ -64,7 +64,11 @@ def test_incremental_release_loads_only_new_files(tmp_path, loader):
     before = _count(loader, "raw.sales")
     generate(GeneratorConfig(**SMALL), "incremental", landing)
     summary = run_ingestion(landing, loader)
-    assert sorted(summary.loaded_files) == ["sales_2025_12.csv", "sales_late_2025_12.csv"]
+    assert sorted(summary.loaded_files) == [
+        "products_2025_12.csv",
+        "sales_2025_12.csv",
+        "sales_late_2025_12.csv",
+    ]
     assert _count(loader, "raw.sales") > before
 
 
