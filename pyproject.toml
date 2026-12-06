@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "integration: local end-to-end tests that run the pipeline and dbt against DuckDB",
     "snowflake: tests that need a real Snowflake account (skipped without credentials)",
