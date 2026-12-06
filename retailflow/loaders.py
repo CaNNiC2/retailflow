@@ -195,9 +195,10 @@ class SnowflakeLoader:
         return cur.fetchone() is not None
 
     def load_file(self, entity: str, path: Path, batch_id: str, record: dict) -> int:
-        # Stage path is keyed by checksum, so a retried file lands in the same place and
-        # COPY's own load metadata would also refuse to load it twice.
-        stage_path = f"@RAW.LANDING_STAGE/{entity}/{record['checksum'][:16]}"
+        # One stage folder per load attempt. The file ledger, updated in the same transaction
+        # as the COPY, is the single source of truth for "already loaded". Reusing a path would
+        # let COPY's own load metadata skip a retry of a file whose earlier attempt rolled back.
+        stage_path = f"@RAW.LANDING_STAGE/{entity}/{batch_id}"
         self._execute(
             f"PUT 'file://{path.resolve().as_posix()}' {stage_path} "
             "AUTO_COMPRESS = TRUE OVERWRITE = TRUE"

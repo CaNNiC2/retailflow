@@ -114,7 +114,8 @@ def test_load_file_uses_put_copy_into_and_merge_in_one_transaction(monkeypatch, 
     kinds = [s.split()[0].upper() for s in statements]
     assert kinds == ["PUT", "BEGIN", "COPY", "MERGE", "COMMIT"]
     copy_sql = statements[2]
-    assert "FROM @RAW.LANDING_STAGE/sales/aaaaaaaaaaaaaaaa/" in copy_sql
+    # one stage folder per load attempt (batch id), so COPY never skips a retried file
+    assert "FROM @RAW.LANDING_STAGE/sales/b-1/" in copy_sql
     assert "METADATA$FILE_ROW_NUMBER" in copy_sql
     assert "ON_ERROR = 'ABORT_STATEMENT'" in copy_sql
 
