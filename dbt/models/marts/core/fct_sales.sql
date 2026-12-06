@@ -1,0 +1,55 @@
+{#
+  Sales fact, one row per valid transaction. Incremental:
+  - only rows loaded since the last run are processed (filter on _loaded_at, not on the
+    transaction date, so late-arriving transactions from old months are still picked up);
+  - unique_key = transaction_id, so a re-sent transaction updates its row instead of
+    being counted twice (MERGE on Snowflake, delete+insert on DuckDB).
+#}
+{{ config(
+    materialized='incremental',
+    unique_key='transaction_id',
+    incremental_strategy=('merge' if target.type == 'snowflake' else 'delete+insert'),
+    on_schema_change='fail'
+) }}
+
+with valid_sales as (
+    select * from {{ ref('int_sales_validated') }}
+    where is_valid
+    {% if is_incremental() %}
+      and _loaded_at > (select max(_loaded_at) from {{ this }})
+    {% endif %}
+),
+
+amounts as (
+    select
+        transaction_id,
+        transaction_ts,
+        cast(transaction_ts as date)                         as date_day,
+        store_id,
+        coalesce(customer_id, 'GUEST')                       as customer_id,
+        product_id,
+        payment_method,
+        quantity,
+        unit_price,
+        discount_pct,
+        unit_cost,
+        {{ money('quantity * unit_price') }}                 as gross_amount,
+        {{ money('quantity * unit_price * discount_pct') }}  as discount_amount,
+        {{ money('quantity * unit_cost') }}                  as cost_amount,
+        copies_received > 1                                  as had_duplicates,
+        _batch_id,
+        _source_file,
+        _loaded_at
+    from valid_sales
+),
+
+-- Net revenue is derived from the rounded components so the cents always add up exactly.
+net as (
+    select *, gross_amount - discount_amount as net_revenue
+    from amounts
+)
+
+select
+    *,
+    net_revenue - cost_amount as gross_profit
+from net

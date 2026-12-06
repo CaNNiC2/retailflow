@@ -1,0 +1,46 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Source files loaded untouched by the Python ingestion pipeline (COPY INTO on Snowflake).
+      Every column is VARCHAR; each row carries lineage columns back to its file and batch.
+    database: "{{ target.database }}"
+    schema: raw
+    loaded_at_field: _loaded_at
+    freshness:
+      warn_after: {count: 24, period: hour}
+      error_after: {count: 72, period: hour}
+    tables:
+      - name: sales
+        description: Point-of-sale transactions, one row per transaction (single product line).
+        columns:
+          - name: transaction_id
+            description: Source transaction id. Duplicates are expected (source re-sends).
+            data_tests:
+              # Detection only: duplicates are expected in RAW and removed in intermediate.
+              - unique:
+                  config: {severity: warn}
+          - name: payment_method
+            data_tests:
+              # Detection only: inconsistent spellings are normalised in stg_sales.
+              - accepted_values:
+                  arguments:
+                    values: [card, cash, mobile_wallet, gift_card]
+                  config: {severity: warn}
+      - name: products
+        description: Product master with list price and unit cost.
+        freshness: null
+        columns:
+          - name: category
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: [Electronics, Grocery, Home & Kitchen, Clothing, Beauty, Sports, Toys, Books]
+                  config: {severity: warn}
+      - name: customers
+        description: Loyalty programme customers.
+        freshness: null
+      - name: stores
+        description: The 25 RetailFlow stores.
+        freshness: null

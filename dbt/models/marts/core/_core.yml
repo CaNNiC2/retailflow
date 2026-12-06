@@ -1,0 +1,87 @@
+version: 2
+
+models:
+  - name: dim_date
+    description: Calendar dimension (one row per day between the date_spine vars).
+    columns:
+      - name: date_day
+        data_tests: [unique, not_null]
+
+  - name: dim_stores
+    description: Store dimension.
+    columns:
+      - name: store_id
+        data_tests: [unique, not_null]
+
+  - name: dim_products
+    description: Product dimension with canonical category and current unit cost.
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: category
+        data_tests: [not_null]
+
+  - name: dim_customers
+    description: Customer dimension including a GUEST member for guest checkouts.
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+
+  - name: fct_sales
+    description: >
+      One row per valid, deduplicated transaction. Revenue rules:
+      gross_amount = quantity * unit_price;
+      discount_amount = gross_amount * discount_pct;
+      net_revenue = gross_amount - discount_amount;
+      cost_amount = quantity * current product unit_cost;
+      gross_profit = net_revenue - cost_amount. All amounts rounded to cents.
+    columns:
+      - name: transaction_id
+        data_tests: [unique, not_null]
+      - name: date_day
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: store_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_stores')
+                field: store_id
+      - name: product_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_products')
+                field: product_id
+      - name: customer_id
+        description: Customer id, or 'GUEST' when the sale had no customer.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_id
+      - name: quantity
+        data_tests: [not_null, positive_value]
+      - name: unit_price
+        data_tests: [not_null, positive_value]
+      - name: discount_pct
+        data_tests:
+          - not_null
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 0.99
+      - name: net_revenue
+        data_tests: [not_null, positive_value]
+      - name: payment_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [card, cash, mobile_wallet, gift_card, unknown]

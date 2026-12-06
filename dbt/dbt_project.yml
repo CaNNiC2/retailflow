@@ -1,0 +1,37 @@
+name: retailflow
+version: "1.0.0"
+config-version: 2
+profile: retailflow
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Calendar range for dim_date; covers the synthetic data with room for late arrivals.
+  date_spine_start: "2024-01-01"
+  date_spine_end: "2027-01-01"
+
+models:
+  retailflow:
+    +query_tag: retailflow_dbt          # Snowflake only: tags every dbt query for cost tracking
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  retailflow:
+    +schema: staging
+
+data_tests:
+  retailflow:
+    +store_failures: false
