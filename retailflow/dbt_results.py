@@ -84,6 +84,22 @@ def store_results(settings: Settings, rows: list[tuple]) -> int:
     return len(rows)
 
 
+def problems(path: Path) -> list[dict]:
+    """Nodes that errored or failed in a run_results.json, for run history and alerts."""
+    if not path.exists():
+        return []
+    data = json.loads(path.read_text())
+    return [
+        {
+            "node": node_name(r["unique_id"]),
+            "status": r["status"],
+            "message": (r.get("message") or "")[:300],
+        }
+        for r in data["results"]
+        if r["status"] in ("error", "fail", "runtime error")
+    ]
+
+
 def main() -> None:
     settings = load_settings()
     target = Path(os.environ.get("DBT_TARGET_PATH", PROJECT_ROOT / "dbt" / "target"))
