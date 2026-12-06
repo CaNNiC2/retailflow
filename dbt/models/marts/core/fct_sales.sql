@@ -6,13 +6,18 @@
     row whose _loaded_at is slightly older than that maximum (clock skew, a load committed
     while dbt was running) is not skipped. Reprocessing is safe because of the unique key;
   - unique_key = transaction_id, so a re-sent transaction updates its row instead of
-    being counted twice (MERGE on Snowflake, delete+insert on DuckDB).
+    being counted twice (MERGE on Snowflake, delete+insert on DuckDB);
+  - post-hook: if the latest copy of a transaction is invalid (re-sent with bad data), its
+    older valid row is removed, so a transaction is never both in the fact and in quarantine.
+    The quarantine correction process brings it back.
 #}
 {{ config(
     materialized='incremental',
     unique_key='transaction_id',
     incremental_strategy=('merge' if target.type == 'snowflake' else 'delete+insert'),
-    on_schema_change='fail'
+    on_schema_change='fail',
+    post_hook="delete from {{ this }} where transaction_id in (select transaction_id
+               from {{ ref('int_sales_validated') }} where not is_valid)"
 ) }}
 
 with valid_sales as (

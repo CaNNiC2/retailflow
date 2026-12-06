@@ -100,6 +100,40 @@ def test_dbt_results_are_recorded(demo):
     assert rows["warn"] > 0  # source tests flag the raw duplicates and bad spellings
 
 
+def test_valid_transaction_resent_with_bad_data_moves_to_quarantine(demo):
+    """Latest delivery wins: a re-sent copy with an invalid quantity replaces the valid row.
+
+    The transaction must leave fct_sales and appear in quarantine, never be in both.
+    """
+    settings, target = demo
+    (tx_id, ts, store, customer, product, price, discount, payment) = _query(
+        settings,
+        """select transaction_id, strftime(transaction_ts, '%Y-%m-%d %H:%M:%S'), store_id,
+                  customer_id, product_id, unit_price, discount_pct, payment_method
+           from marts.fct_sales order by transaction_id limit 1""",
+    )[0]
+    resend = settings.landing_dir / "sales_resend_invalid.csv"
+    resend.write_text(
+        "transaction_id,transaction_ts,store_id,customer_id,product_id,quantity,unit_price,"
+        f"discount_pct,payment_method\n{tx_id},{ts},{store},{customer},{product},-3,{price},"
+        f"{discount},{payment}\n"
+    )
+    assert run_pipeline(settings, target_path=target) == 0
+    in_fct = _query(
+        settings, f"select count(*) from marts.fct_sales where transaction_id = '{tx_id}'"
+    )
+    quarantined = _query(
+        settings,
+        f"select dq_issue from intermediate.quarantine_sales where transaction_id = '{tx_id}'",
+    )
+    assert in_fct == [(0,)]
+    assert quarantined == [("invalid_quantity",)]
+    dq = _dq(settings)
+    assert dq["raw_rows"] == (
+        dq["duplicate_rows_removed"] + dq["quarantined_rows"] + dq["valid_rows_in_fct"]
+    )
+
+
 @pytest.mark.parametrize("page", ["business_overview", "data_quality", "pipeline_operations"])
 def test_dashboard_pages_render(demo, monkeypatch, page):
     """Each dashboard page runs against the built marts without raising an exception."""
