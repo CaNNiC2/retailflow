@@ -20,6 +20,7 @@ data/landing/
 data/*.duckdb
 data/*.duckdb.wal
 data/manifest*.json
+data/drills/
 
 # dbt artifacts
 dbt/target/

@@ -60,7 +60,15 @@ def dbt_env(settings: Settings, target_path: Path) -> dict[str, str]:
 def run_dbt(args: list[str], env: dict[str, str]) -> int:
     executable = shutil.which("dbt") or str(Path(sys.executable).parent / "dbt")
     log.info("dbt_started", extra={"dbt_args": args, "target": env["DBT_TARGET"]})
-    completed = subprocess.run([executable, *args], cwd=DBT_DIR, env=env, check=False)
+    # RETAILFLOW_DBT_QUIET=1 hides dbt's console output (drills); results are still stored.
+    quiet = env.get("RETAILFLOW_DBT_QUIET") == "1"
+    completed = subprocess.run(
+        [executable, *args],
+        cwd=DBT_DIR,
+        env=env,
+        check=False,
+        stdout=subprocess.DEVNULL if quiet else None,
+    )
     log.info("dbt_finished", extra={"dbt_args": args, "returncode": completed.returncode})
     return completed.returncode
 
