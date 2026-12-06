@@ -35,3 +35,6 @@ seeds:
 data_tests:
   retailflow:
     +store_failures: false
+
+flags:
+  send_anonymous_usage_stats: false
