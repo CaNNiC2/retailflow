@@ -1,5 +1,8 @@
 """Ingestion pipeline: landing CSV files -> RAW tables, with run and file tracking.
 
+For debugging only: `python -m retailflow.pipeline` is the entry point for real runs, because it
+also takes the pipeline lock and records the run in OPS.PIPELINE_RUNS.
+
 Usage:
     python -m retailflow.ingest              # mode taken from RETAILFLOW_MODE (demo by default)
     python -m retailflow.ingest --landing-dir path/to/files
@@ -16,6 +19,7 @@ from pathlib import Path
 from retailflow.config import Settings, load_settings
 from retailflow.loaders import DuckDBLoader, Loader, SnowflakeLoader
 from retailflow.logging_utils import get_logger
+from retailflow.retry import with_retry
 from retailflow.validation import file_checksum, validate_file
 
 log = get_logger("retailflow.ingest")
@@ -25,6 +29,7 @@ log = get_logger("retailflow.ingest")
 class RunSummary:
     run_id: str
     status: str = "RUNNING"
+    error: str | None = None
     seen: int = 0
     loaded: int = 0
     skipped: int = 0
@@ -45,8 +50,8 @@ class RunSummary:
 
 def make_loader(settings: Settings, run_id: str) -> Loader:
     if settings.is_demo:
-        return DuckDBLoader(settings.duckdb_path)
-    return SnowflakeLoader(settings.snowflake, run_id)
+        return with_retry(lambda: DuckDBLoader(settings.duckdb_path), "open DuckDB")
+    return with_retry(lambda: SnowflakeLoader(settings.snowflake, run_id), "connect to Snowflake")
 
 
 def run_ingestion(landing_dir: Path, loader: Loader, run_id: str | None = None) -> RunSummary:
@@ -78,8 +83,10 @@ def run_ingestion(landing_dir: Path, loader: Loader, run_id: str | None = None) 
         summary.status = "PARTIAL" if summary.loaded else "FAILED"
     else:
         summary.status = "SUCCESS"
-    error = run_error or (f"failed files: {summary.failed_files}" if summary.failed else None)
-    loader.finish_run(summary.run_id, summary.status, summary.counts(), error)
+    summary.error = run_error or (
+        f"failed files: {', '.join(summary.failed_files)}" if summary.failed else None
+    )
+    loader.finish_run(summary.run_id, summary.status, summary.counts(), summary.error)
     log.info(
         "run_finished",
         extra={"run_id": summary.run_id, "status": summary.status, **summary.counts()},
@@ -115,7 +122,13 @@ def _process_file(path: Path, loader: Loader, summary: RunSummary) -> None:
 
     batch_id = str(uuid.uuid4())
     try:
-        rows = loader.load_file(validation.entity, path, batch_id, record | {"batch_id": batch_id})
+        # Each attempt runs in its own transaction, so a retry starts from a clean state.
+        rows = with_retry(
+            lambda: loader.load_file(
+                validation.entity, path, batch_id, record | {"batch_id": batch_id}
+            ),
+            f"load {path.name}",
+        )
     except Exception as exc:
         summary.failed += 1
         summary.failed_files.append(path.name)
