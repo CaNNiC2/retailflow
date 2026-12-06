@@ -39,6 +39,7 @@ jobs:
         run: |
           ruff check .
           ruff format --check .
+          actionlint
 
       - name: Unit tests
         run: pytest tests/unit

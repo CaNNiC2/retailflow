@@ -25,7 +25,7 @@ test-snowflake:      ## live checks, needs credentials in .env
 	RETAILFLOW_SNOWFLAKE_TESTS=1 pytest -m snowflake
 
 lint:
-	ruff check . && ruff format --check .
+	ruff check . && ruff format --check . && actionlint
 
 docs:                ## dbt docs with lineage graph (demo target)
 	cd dbt && DBT_PROFILES_DIR=. dbt docs generate && DBT_PROFILES_DIR=. dbt docs serve
