@@ -1,4 +1,3 @@
-
 """Live checks against a real Snowflake account. Never run in CI.
 
 They are skipped unless RETAILFLOW_SNOWFLAKE_TESTS=1 and the Snowflake variables from
