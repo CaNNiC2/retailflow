@@ -17,6 +17,7 @@ sequenceDiagram
     participant UI as Streamlit
 
     G->>L: CSV files + manifest.json
+    I->>S: take OPS.PIPELINE_LOCK (or exit 3 if another run holds it)
     I->>S: INSERT ingestion run (RUNNING)
     loop each file, reference data first
         I->>I: validate header, columns, encoding, compute SHA-256
@@ -24,7 +25,7 @@ sequenceDiagram
         alt already loaded
             I->>I: skip
         else new file
-            I->>S: PUT file to LANDING_STAGE under entity/checksum
+            I->>S: PUT file to LANDING_STAGE under entity/batch_id (one folder per attempt)
             I->>S: one transaction: COPY INTO RAW, check row count, MERGE ledger
         end
     end
@@ -32,6 +33,7 @@ sequenceDiagram
     D->>S: dbt source freshness
     D->>M: dbt build (models and tests in DAG order)
     D->>S: run_results.json into OPS.DBT_RUN_RESULTS
+    I->>S: record the run in OPS.PIPELINE_RUNS, release the lock, alert on failure
     UI->>M: read MARTS
     UI->>S: read OPS + monitoring views
 ```
@@ -44,10 +46,15 @@ sequenceDiagram
 | `retailflow/validation.py` | Structural checks before anything is loaded; SHA-256 checksum |
 | `retailflow/loaders.py` | `SnowflakeLoader` (`PUT` + `COPY INTO`) and `DuckDBLoader` (demo) behind one interface; both write the same `OPS` tables |
 | `retailflow/ingest.py` | Orders files, skips loaded ones, records each run and file |
-| `retailflow/pipeline.py` | Ingestion → `dbt source freshness` → `dbt build` → store dbt results |
+| `retailflow/pipeline.py` | Lock → ingestion → `dbt source freshness` → `dbt build` (one `dbt retry` on transient errors) → store dbt results → record the run → alert |
+| `retailflow/run_tracking.py` | Pipeline lock, `OPS.PIPELINE_RUNS` history, run-history CLI for job summaries |
+| `retailflow/retry.py`, `retailflow/notify.py` | Back-off retries for transient errors; webhook alerts |
+| `retailflow/quarantine.py` | List, export and correct quarantined rows with an audit trail |
+| `retailflow/scenarios.py` | Nine failure and recovery drills run against a throwaway database |
+| `.github/workflows/pipeline.yml` | Scheduled and manual runs, no overlap, run history in the job summary |
 | `retailflow/dbt_results.py` | Flattens `run_results.json` / `sources.json` into `OPS.DBT_RUN_RESULTS` |
-| `snowflake/*.sql` | Platform, objects, RBAC, manual load walkthrough, monitoring queries, teardown |
-| `dbt/` | Sources, staging, intermediate, marts, macros, seeds, tests |
+| `snowflake/*.sql` | Platform, objects, RBAC, manual load walkthrough, monitoring queries, feature demos (clone, Time Travel, dev/prod, credits, access checks), teardown |
+| `dbt/` | Sources, staging, intermediate, marts, snapshots, macros, seeds, tests |
 | `dashboard/` | Streamlit app; reads only `MARTS`, `OPS` and the quarantine table |
 
 ## Decisions
@@ -130,11 +137,64 @@ DuckDB file. The differences are kept small and explicit:
 
 DuckDB is a convenience for development and CI, not part of the production design.
 
-### No orchestrator
+### GitHub Actions as the scheduler, not Airflow
 
-A single `python -m retailflow.pipeline` call is enough at this scale. Adding Airflow would
-add services to run and explain without changing what the pipeline does. The entry point
-returns a non-zero exit code on failure, so any scheduler can call it.
+The whole pipeline is one command, `python -m retailflow.pipeline`, so it needs a scheduler,
+not an orchestrator. A GitHub Actions workflow runs it daily and on demand: a concurrency
+group stops overlapping runs, the job summary shows the run history, and a webhook alert goes
+out on failure. Snowflake runs are off until a repository variable enables them, so a fork or
+a forgotten schedule cannot spend credits. Airflow would add a scheduler, a metadata database
+and workers to run and explain without changing what the pipeline does. The trade-off: no
+per-task retries or backfill UI, which is why retries and reruns are built into the pipeline
+itself (and safe, see below).
+
+### Guarding against overlapping runs twice
+
+The GitHub concurrency group only covers runs started by GitHub. A run started by hand at the
+same time would interleave with it, so the pipeline also takes a lease lock: one `UPDATE` on a
+single-row table `OPS.PIPELINE_LOCK` that succeeds only if the lock is free or older than two
+hours (a crashed run). The second run exits with code 3 and is recorded as `SKIPPED`. Snowflake
+has no advisory locks like PostgreSQL's, so a lease row is a common pattern; it is also easy
+to inspect and to release by hand.
+
+### Retries only where a retry can help
+
+Connecting and loading a file are retried with exponential back-off for network-type errors.
+`dbt build` gets one `dbt retry` (only the failed and skipped nodes) when every error message
+looks transient. Data errors, a failed test or a rejected file are never retried
+automatically: they need a person, so they fail fast and alert.
+
+### Product history: dated SCD2 dimension plus a snapshot
+
+Product prices and categories change, and a sale has to be costed with the price in force on
+its date. Two kinds of history are kept, because they answer different questions:
+
+| | `dim_products_history` (SCD2 from source dates) | `products_snapshot` (dbt snapshot) |
+| --- | --- | --- |
+| Time axis | when the change applies (`effective_from` in the file) | when the pipeline saw the change |
+| Rebuildable | yes, from `RAW` at any time | no: it only knows what it observed |
+| Catches | dated changes, including back-dated ones | in-place edits that keep the same date |
+| Used by | `fct_sales.product_version_key`, category and margin marts | audit |
+
+`dim_products` stays type 1 (current values only) for the dashboard filters. The fact table
+joins the SCD2 version in effect on the sale date, so December sales of a repriced product
+carry the new cost and November sales keep the old one. The trade-off is a range join in
+`int_sales_validated`, which is cheap at this size; at scale the version key would be looked up
+once at load time.
+
+### Quarantine corrections as new deliveries
+
+A corrected record is written as a new landing file, not as an `UPDATE` on `RAW`. `RAW` stays
+append-only and keeps every version, the correction flows through exactly the same validation
+and deduplication as any file, and `OPS.QUARANTINE_CORRECTIONS` records who changed what and
+why. Because `fct_sales` is keyed on `transaction_id`, the fix replaces the quarantined copy
+instead of adding a second sale.
+
+### Development isolated from production by grants
+
+`RETAILFLOW_DEV` is a zero-copy clone of `RETAILFLOW` owned by `RETAILFLOW_DEVELOPER`, a role
+with no privileges at all on the production database. A wrong dbt target can therefore not
+overwrite production: Snowflake refuses it. The clone costs nothing until it diverges.
 
 ## Cost model
 
