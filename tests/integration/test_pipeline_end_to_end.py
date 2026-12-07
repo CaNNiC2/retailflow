@@ -164,17 +164,21 @@ def test_scd2_history_and_snapshot_record_the_product_changes(demo):
     assert closed == changed
 
 
-@pytest.mark.parametrize("page", ["business_overview", "data_quality", "pipeline_operations"])
+@pytest.mark.parametrize(
+    "page",
+    ["business_overview", "data_quality", "pipeline_operations", "product_history", "lineage"],
+)
 def test_dashboard_pages_render(demo, monkeypatch, page):
     """Each dashboard page runs against the built marts without raising an exception."""
     import sys
 
     from streamlit.testing.v1 import AppTest
 
-    settings, _ = demo
+    settings, target = demo
     if not settings.duckdb_path.exists():
         pytest.skip("run together with test_initial_then_incremental_run, which builds the data")
     monkeypatch.setenv("RETAILFLOW_MODE", "demo")
+    monkeypatch.setenv("DBT_TARGET_PATH", str(target))
     monkeypatch.setenv("RETAILFLOW_DUCKDB_PATH", str(settings.duckdb_path))
     sys.modules.pop("dashboard.data", None)  # re-read settings for this database
     app = AppTest.from_file(f"../../dashboard/views/{page}.py", default_timeout=60).run()
