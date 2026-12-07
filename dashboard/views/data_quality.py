@@ -6,8 +6,8 @@ from dashboard.data import query
 
 st.title("Data Quality")
 st.caption(
-    "Source: marts.mart_data_quality_summary, intermediate.quarantine_sales and "
-    "ops.dbt_run_results (results of the latest dbt build)."
+    "Source: marts.mart_data_quality_summary, marts.mart_quarantine_corrections, "
+    "intermediate.quarantine_sales, ops.ingestion_files and ops.dbt_run_results."
 )
 
 dq = query("select check_group, measure, record_count from marts.mart_data_quality_summary")
@@ -81,6 +81,92 @@ with right:
                 hide_index=True,
                 width="stretch",
             )
+
+st.subheader("Trends")
+trend_left, trend_right = st.columns(2)
+with trend_left:
+    st.caption("Invalid rows per delivered sales file (quarantined / rows in file)")
+    per_file = query("""
+        select f.file_name, min(f.updated_at) as loaded_at, max(f.rows_in_file) as rows_in_file,
+               count(q.transaction_id) as quarantined
+        from ops.ingestion_files f
+        left join intermediate.quarantine_sales q on q._source_file = f.file_name
+        where f.status = 'LOADED' and f.entity = 'sales'
+        group by f.file_name order by loaded_at, f.file_name""")
+    if per_file.empty:
+        st.write("No sales files loaded yet.")
+    else:
+        per_file["invalid_pct"] = (
+            100
+            * per_file["quarantined"]
+            / per_file["rows_in_file"].where(per_file["rows_in_file"] > 0)
+        ).round(2)
+        st.altair_chart(
+            alt.Chart(per_file)
+            .mark_bar(color="#bf8700")
+            .encode(
+                x=alt.X("file_name:N", sort=None, title=None),
+                y=alt.Y("invalid_pct:Q", title="invalid %"),
+                tooltip=["file_name", "rows_in_file", "quarantined", "invalid_pct"],
+            )
+            .properties(height=240),
+            width="stretch",
+        )
+with trend_right:
+    st.caption("dbt test outcomes per build (ops.dbt_run_results)")
+    test_history = query("""
+        select invocation_id, min(generated_at) as built_at,
+               count_if(status = 'pass') as passed,
+               count_if(status = 'warn') as warned,
+               count_if(status in ('fail', 'error')) as failed
+        from ops.dbt_run_results
+        where resource_type in ('test', 'unit_test')
+        group by invocation_id order by built_at""")
+    if test_history.empty:
+        st.write("No dbt builds recorded yet.")
+    else:
+        long = test_history.melt(
+            id_vars=["invocation_id", "built_at"],
+            value_vars=["passed", "warned", "failed"],
+            var_name="outcome",
+            value_name="tests",
+        )
+        long["built_at"] = pd.to_datetime(long["built_at"])
+        st.altair_chart(
+            alt.Chart(long)
+            .mark_bar()
+            .encode(
+                x=alt.X("built_at:T", title="dbt build (UTC)"),
+                y=alt.Y("tests:Q", title="tests"),
+                color=alt.Color(
+                    "outcome:N",
+                    scale=alt.Scale(
+                        domain=["passed", "warned", "failed"],
+                        range=["#1a7f37", "#bf8700", "#cf222e"],
+                    ),
+                ),
+                tooltip=["built_at", "outcome", "tests"],
+            )
+            .properties(height=240),
+            width="stretch",
+        )
+
+st.subheader("Quarantine corrections")
+corrections = query("""select transaction_id, original_issue, current_status, current_issue,
+                              corrected_by, reason, submitted_at, correction_file
+                       from marts.mart_quarantine_corrections order by submitted_at desc""")
+if corrections.empty:
+    st.write(
+        "No corrections submitted yet. Use python -m retailflow.quarantine export / apply "
+        "(see docs/operations-runbook.md)."
+    )
+else:
+    status_counts = corrections["current_status"].value_counts()
+    q1, q2, q3 = st.columns(3)
+    q1.metric("Published", int(status_counts.get("published", 0)))
+    q2.metric("Waiting for the next load", int(status_counts.get("pending_load", 0)))
+    q3.metric("Rejected again", int(status_counts.get("still_quarantined", 0)))
+    st.dataframe(corrections, hide_index=True, width="stretch")
 
 st.subheader("Quarantine sample")
 sample = query("""select transaction_id, dq_issue, transaction_ts_raw, product_id, quantity_raw,

@@ -6,11 +6,79 @@ from dashboard.data import SETTINGS, WAREHOUSE, query, show
 
 st.title("Pipeline Operations")
 
+# ---- end-to-end pipeline runs ---------------------------------------------------
+st.subheader("Pipeline runs")
+st.caption(
+    "Source: ops.pipeline_runs. One row per run of python -m retailflow.pipeline, from the "
+    "command line or GitHub Actions. SKIPPED means another run held the lock."
+)
+pipeline_runs = query("""select run_id, triggered_by, mode, status, started_at, duration_s,
+                                files_loaded, rows_loaded, dbt_attempts, failed_step,
+                                error_message
+                         from ops.pipeline_runs order by started_at desc limit 50""")
+if pipeline_runs.empty:
+    st.info("No pipeline runs recorded yet.")
+else:
+    finished = pipeline_runs[pipeline_runs["status"] != "RUNNING"]
+    failed = finished[finished["status"].isin(["FAILED", "PARTIAL"])]
+    p1, p2, p3, p4 = st.columns(4)
+    p1.metric("Runs recorded", len(finished))
+    p2.metric("Succeeded", int((finished["status"] == "SUCCESS").sum()))
+    p3.metric("Failed or partial", len(failed))
+    p4.metric(
+        "Median duration (s)",
+        f"{finished['duration_s'].median():.1f}" if not finished.empty else "-",
+    )
+    chart = pipeline_runs.assign(started_at=pd.to_datetime(pipeline_runs["started_at"]))
+    st.altair_chart(
+        alt.Chart(chart)
+        .mark_circle(size=90)
+        .encode(
+            x=alt.X("started_at:T", title="started (UTC)"),
+            y=alt.Y("duration_s:Q", title="duration (s)"),
+            color=alt.Color(
+                "status:N",
+                scale=alt.Scale(
+                    domain=["SUCCESS", "PARTIAL", "FAILED", "SKIPPED", "RUNNING"],
+                    range=["#1a7f37", "#bf8700", "#cf222e", "#8c959f", "#0969da"],
+                ),
+            ),
+            tooltip=["status", "triggered_by", "duration_s", "failed_step", "error_message"],
+        )
+        .properties(height=220),
+        width="stretch",
+    )
+    if not failed.empty:
+        st.caption("Failures and what happened next")
+        ordered = pipeline_runs.sort_values("started_at").reset_index(drop=True)
+        recovery = []
+        for idx, run in ordered.iterrows():
+            if run["status"] not in ("FAILED", "PARTIAL"):
+                continue
+            later = ordered.iloc[idx + 1 :]
+            fixed = later[later["status"] == "SUCCESS"].head(1)
+            recovery.append(
+                {
+                    "failed_at": run["started_at"],
+                    "status": run["status"],
+                    "failed_step": run["failed_step"],
+                    "error_message": run["error_message"],
+                    "recovered_at": fixed["started_at"].iloc[0] if not fixed.empty else None,
+                }
+            )
+        st.dataframe(
+            pd.DataFrame(recovery).sort_values("failed_at", ascending=False),
+            hide_index=True,
+            width="stretch",
+        )
+    with st.expander("All pipeline runs"):
+        st.dataframe(pipeline_runs, hide_index=True, width="stretch")
+
 # ---- ingestion -------------------------------------------------------------
 runs = query("""select run_id, mode, status, started_at, finished_at, files_loaded,
                        files_skipped, files_failed, rows_loaded, error_message
                 from ops.ingestion_runs order by started_at desc limit 20""")
-st.subheader("Latest ingestion runs")
+st.subheader("Ingestion runs")
 if runs.empty:
     st.info("No ingestion runs recorded yet.")
 else:
