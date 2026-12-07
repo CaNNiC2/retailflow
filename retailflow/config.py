@@ -48,11 +48,12 @@ class SnowflakeConfig:
             "warehouse": self.warehouse,
             "database": self.database,
             "role": role,
+            "enable_server_session_keep_alive_auto_detection": True,
         }
         if self.private_key_path:
             kwargs["private_key_file"] = self.private_key_path
             if self.private_key_passphrase:
-                kwargs["private_key_file_pwd"] = self.private_key_passphrase
+                kwargs["private_key_password"] = self.private_key_passphrase
         else:
             kwargs["password"] = self.password
         return kwargs
