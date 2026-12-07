@@ -12,8 +12,22 @@ models:
               arguments:
                 values: [Central, North, South, East, West]
 
+  - name: stg_product_versions
+    description: >
+      Every dated version of every product, as delivered in the product files. One row per
+      product and effective_from date; a resent file keeps the latest load.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [product_id, effective_from]
+    columns:
+      - name: product_id
+        data_tests: [not_null]
+      - name: effective_from
+        description: Date from which the source says this version applies (valid time).
+        data_tests: [not_null]
   - name: stg_products
-    description: Cleaned product master with canonical categories (mapped via the category_mapping seed).
+    description: Current version of each product, cleaned, with canonical categories (mapped via the category_mapping seed).
     columns:
       - name: product_id
         data_tests: [unique, not_null]

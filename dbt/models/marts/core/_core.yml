@@ -14,12 +14,29 @@ models:
         data_tests: [unique, not_null]
 
   - name: dim_products
-    description: Product dimension with canonical category and current unit cost.
+    description: >
+      Product dimension, SCD type 1: the current version of each product (latest price, cost
+      and category). History is in dim_products_history.
     columns:
       - name: product_id
         data_tests: [unique, not_null]
       - name: category
         data_tests: [not_null]
+
+  - name: dim_products_history
+    description: >
+      Product dimension, SCD type 2: one row per product version with valid_from / valid_to
+      (exclusive). Built from the dated versions in the product master, so it can always be
+      rebuilt from RAW.
+    columns:
+      - name: product_version_key
+        data_tests: [unique, not_null]
+      - name: product_id
+        data_tests: [not_null]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [product_id, valid_from]
 
   - name: dim_customers
     description: Customer dimension including a GUEST member for guest checkouts.
@@ -33,7 +50,7 @@ models:
       gross_amount = quantity * unit_price;
       discount_amount = gross_amount * discount_pct;
       net_revenue = gross_amount - discount_amount;
-      cost_amount = quantity * current product unit_cost;
+      cost_amount = quantity * unit_cost of the product version in effect on the sale date;
       gross_profit = net_revenue - cost_amount. All amounts rounded to cents.
     columns:
       - name: transaction_id
@@ -59,6 +76,14 @@ models:
               arguments:
                 to: ref('dim_products')
                 field: product_id
+      - name: product_version_key
+        description: The product version (price, cost, category) in effect on the sale date.
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_products_history')
+                field: product_version_key
       - name: customer_id
         description: Customer id, or 'GUEST' when the sale had no customer.
         data_tests:

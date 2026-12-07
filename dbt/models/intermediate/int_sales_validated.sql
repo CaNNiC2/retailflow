@@ -1,11 +1,14 @@
 -- Applies the business rules to every deduplicated transaction and labels the FIRST rule it
 -- breaks. Valid rows flow into fct_sales; the rest go to quarantine_sales with the reason.
+-- Each sale is matched to the product version in effect on its date (SCD type 2), so its
+-- unit_cost and category are the ones that applied then, not today's.
 with sales as (
     select * from {{ ref('int_sales_deduplicated') }}
 ),
 
 products as (
-    select product_id, unit_cost from {{ ref('stg_products') }}
+    select product_id, product_version_key, unit_cost, valid_from, valid_to
+    from {{ ref('int_product_versions') }}
 ),
 
 stores as (
@@ -15,6 +18,7 @@ stores as (
 checked as (
     select
         sales.*,
+        products.product_version_key,
         products.unit_cost,
         case
             when sales.transaction_ts is null then 'unparseable_timestamp'
@@ -27,7 +31,10 @@ checked as (
             when stores.store_id is null then 'unknown_store'
         end as dq_issue
     from sales
-    left join products on sales.product_id = products.product_id
+    left join products
+        on sales.product_id = products.product_id
+        and sales.transaction_ts >= cast(products.valid_from as timestamp)
+        and sales.transaction_ts < cast(products.valid_to as timestamp)
     left join stores on sales.store_id = stores.store_id
 )
 

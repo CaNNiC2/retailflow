@@ -21,6 +21,16 @@ models:
                 values: [unparseable_timestamp, invalid_quantity, invalid_unit_price,
                          invalid_discount, unknown_product, unknown_store]
 
+  - name: int_product_versions
+    description: Product versions with validity ranges (valid_to exclusive), one row per product and effective_from.
+    columns:
+      - name: product_version_key
+        data_tests: [unique, not_null]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [product_id, effective_from]
+
   - name: quarantine_sales
     description: Invalid transactions with the reason they failed and their original raw values.
     columns:
@@ -43,9 +53,9 @@ unit_tests:
           - {transaction_id: T5, transaction_ts: "2025-01-01 10:00:00", store_id: S001, product_id: P9999, quantity: 1, unit_price: 10.00, discount_pct: 0}
           - {transaction_id: T6, transaction_ts: "2025-01-01 10:00:00", store_id: S999, product_id: P0001, quantity: 1, unit_price: 10.00, discount_pct: 0}
           - {transaction_id: T7, transaction_ts: "2025-01-01 10:00:00", store_id: S001, product_id: P0001, quantity: 1, unit_price: 10.00, discount_pct: 1.5}
-      - input: ref('stg_products')
+      - input: ref('int_product_versions')
         rows:
-          - {product_id: P0001, unit_cost: 6.00}
+          - {product_id: P0001, product_version_key: v1, unit_cost: 6.00, valid_from: "1900-01-01", valid_to: "9999-12-31"}
       - input: ref('stg_stores')
         rows:
           - {store_id: S001}
@@ -58,3 +68,23 @@ unit_tests:
         - {transaction_id: T5, dq_issue: unknown_product, is_valid: false}
         - {transaction_id: T6, dq_issue: unknown_store, is_valid: false}
         - {transaction_id: T7, dq_issue: invalid_discount, is_valid: false}
+
+  - name: test_sale_uses_product_version_in_effect_on_its_date
+    description: SCD2 lookup. A sale before a price change gets the old cost, one after gets the new cost.
+    model: int_sales_validated
+    given:
+      - input: ref('int_sales_deduplicated')
+        rows:
+          - {transaction_id: T1, transaction_ts: "2025-11-30 23:59:59", store_id: S001, product_id: P0001, quantity: 1, unit_price: 10.00, discount_pct: 0}
+          - {transaction_id: T2, transaction_ts: "2025-12-01 00:00:00", store_id: S001, product_id: P0001, quantity: 1, unit_price: 11.00, discount_pct: 0}
+      - input: ref('int_product_versions')
+        rows:
+          - {product_id: P0001, product_version_key: v1, unit_cost: 6.00, valid_from: "1900-01-01", valid_to: "2025-12-01"}
+          - {product_id: P0001, product_version_key: v2, unit_cost: 6.50, valid_from: "2025-12-01", valid_to: "9999-12-31"}
+      - input: ref('stg_stores')
+        rows:
+          - {store_id: S001}
+    expect:
+      rows:
+        - {transaction_id: T1, product_version_key: v1, unit_cost: 6.00, is_valid: true}
+        - {transaction_id: T2, product_version_key: v2, unit_cost: 6.50, is_valid: true}

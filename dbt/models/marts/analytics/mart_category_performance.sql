@@ -1,4 +1,6 @@
--- Category performance with profit margin.
+-- Category performance with profit margin. Each sale counts towards the category its product
+-- had when the sale happened (SCD2 product history), so a product that moves category does
+-- not rewrite past results.
 with totals as (
     select
         products.category,
@@ -10,7 +12,8 @@ with totals as (
         sum(sales.cost_amount)     as cost_amount,
         sum(sales.gross_profit)    as gross_profit
     from {{ ref('fct_sales') }} as sales
-    inner join {{ ref('dim_products') }} as products on sales.product_id = products.product_id
+    inner join {{ ref('dim_products_history') }} as products
+        on sales.product_version_key = products.product_version_key
     group by 1
 )
 

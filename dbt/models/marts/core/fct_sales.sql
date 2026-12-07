@@ -40,6 +40,7 @@ amounts as (
         store_id,
         coalesce(customer_id, 'GUEST')                       as customer_id,
         product_id,
+        product_version_key,
         payment_method,
         quantity,
         unit_price,
