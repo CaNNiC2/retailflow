@@ -385,6 +385,41 @@ been validated on live Snowflake. Additional operational demonstrations in
 
 Account-level views (query history, credits) are empty in demo mode rather than simulated.
 
+### Live Snowflake dashboard screenshots
+
+Captured on December 7, 2026, using the live Snowflake warehouse
+with synthetic retail data.
+
+#### Data Quality
+
+![Data Quality](docs/screenshots/02-data-quality.png)
+
+#### Pipeline Operations
+
+![Pipeline Operations](docs/screenshots/03-pipeline-operations.png)
+
+<details>
+<summary>Business Overview</summary>
+
+![Business Overview](docs/screenshots/01-business-overview.png)
+
+</details>
+
+<details>
+<summary>Product History (SCD Type 2)</summary>
+
+![Product History](docs/screenshots/04-product-history.png)
+
+</details>
+
+<details>
+<summary>dbt Model Lineage</summary>
+
+![Lineage](docs/screenshots/05-lineage.png)
+
+</details>
+
+
 ## Getting started (demo mode)
 
 Demo mode needs only Python 3.13 (3.11+ should work) and runs on a laptop in about a minute.
@@ -489,8 +524,6 @@ connecting) on every push and pull request.
 - Quarantine corrections are applied by an operator running a command, not automatically.
 - The dev database is one clone refreshed by hand; there is no per-branch environment.
 - Alerts go to a single webhook; there is no paging or on-call escalation.
-- There are no dashboard screenshots in the repository yet: the build environment could not
-  run a browser. `streamlit run dashboard/app.py` shows every page locally.
 - Demo mode uses DuckDB, which differs from Snowflake in places (for example `delete+insert`
   instead of `MERGE` for the incremental model). The differences are isolated in dbt macros.
 
