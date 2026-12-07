@@ -87,8 +87,9 @@ a cloud account; switching to an external stage changes only the `PUT` step.
 1. **Files**: the ledger `OPS.INGESTION_FILES` is keyed by the file's SHA-256 checksum, not its
    name, so a renamed copy is still detected and a corrected file with the same name is still
    loaded. The `COPY INTO`, the row-count check and the ledger `MERGE` run in one transaction,
-   so a crash cannot leave rows loaded without a ledger entry (or the reverse). Snowflake's
-   own load metadata (64 days) is a second guard.
+   so a crash cannot leave rows loaded without a ledger entry (or the reverse). `COPY`'s own
+   load metadata is deliberately not relied on: each attempt stages to a new folder, so a
+   retry after a rollback is never skipped as "already loaded".
 2. **Rows**: `fct_sales` is incremental with `unique_key = transaction_id`; on Snowflake dbt
    generates a `MERGE`, so a transaction sent again updates its row instead of adding one.
 
