@@ -22,6 +22,7 @@ CREATE SCHEMA IF NOT EXISTS RETAILFLOW.RAW          COMMENT = 'Untouched source 
 CREATE SCHEMA IF NOT EXISTS RETAILFLOW.STAGING      COMMENT = 'dbt: cleaned and typed 1:1 source models';
 CREATE SCHEMA IF NOT EXISTS RETAILFLOW.INTERMEDIATE COMMENT = 'dbt: deduplication, validation, quarantine';
 CREATE SCHEMA IF NOT EXISTS RETAILFLOW.MARTS        COMMENT = 'dbt: star schema and analytics marts';
+CREATE SCHEMA IF NOT EXISTS RETAILFLOW.SNAPSHOTS    COMMENT = 'dbt snapshots: observed history, never rebuilt';
 CREATE SCHEMA IF NOT EXISTS RETAILFLOW.OPS          COMMENT = 'Ingestion runs, file ledger, dbt results';
 
 -- Cost guardrail: notify at 75 %, stop new queries at 90 %, kill running ones at 100 %.

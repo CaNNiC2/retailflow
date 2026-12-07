@@ -134,6 +134,36 @@ def test_valid_transaction_resent_with_bad_data_moves_to_quarantine(demo):
     )
 
 
+def test_scd2_history_and_snapshot_record_the_product_changes(demo):
+    """The December product file adds a second version for each changed product: the dated
+    SCD2 dimension shows it, sales use the version in effect, and the snapshot saw it too."""
+    settings, _ = demo
+    changed = _query(
+        settings,
+        "select count(distinct product_id) from marts.dim_products_history "
+        "where version_number = 2",
+    )[0][0]
+    assert changed > 0
+    current = _query(
+        settings,
+        "select count(*), count(distinct product_id) from marts.dim_products_history "
+        "where is_current",
+    )[0]
+    assert current[0] == current[1]  # exactly one current version per product
+    wrong_version = _query(
+        settings,
+        """select count(*) from marts.fct_sales f
+           join marts.dim_products_history h on h.product_version_key = f.product_version_key
+           where f.date_day < h.valid_from or f.date_day >= h.valid_to""",
+    )[0][0]
+    assert wrong_version == 0
+    closed = _query(
+        settings,
+        "select count(*) from snapshots.products_snapshot where dbt_valid_to is not null",
+    )[0][0]
+    assert closed == changed
+
+
 @pytest.mark.parametrize("page", ["business_overview", "data_quality", "pipeline_operations"])
 def test_dashboard_pages_render(demo, monkeypatch, page):
     """Each dashboard page runs against the built marts without raising an exception."""
