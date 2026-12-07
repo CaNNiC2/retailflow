@@ -27,9 +27,14 @@ needs and is safe to re-run.
 
 | Script | Creates |
 | --- | --- |
-| `snowflake/01_platform.sql` | `RETAILFLOW_WH` (X-Small, auto-suspend 60 s), resource monitor `RETAILFLOW_RM`, database `RETAILFLOW`, schemas `RAW`, `STAGING`, `INTERMEDIATE`, `MARTS`, `OPS` |
+| `snowflake/01_platform.sql` | `RETAILFLOW_WH` (X-Small, auto-suspend 60 s), resource monitor `RETAILFLOW_RM`, database `RETAILFLOW`, schemas `RAW`, `STAGING`, `INTERMEDIATE`, `MARTS`, `SNAPSHOTS`, `OPS` |
 | `snowflake/02_raw_and_ops_objects.sql` | file format `RAW.CSV_FORMAT`, internal stage `RAW.LANDING_STAGE`, raw tables, `OPS` tables |
 | `snowflake/03_rbac.sql` | roles `RETAILFLOW_LOADER`, `RETAILFLOW_TRANSFORMER`, `RETAILFLOW_ANALYST`, their grants, and the service user `RETAILFLOW_SVC` |
+
+Scripts `04` and `05` are walkthroughs and monitoring queries. Scripts `06` to `10` are
+feature demos to run after the pipeline has loaded data: zero-copy cloning, Time Travel
+recovery, a dev database isolated from prod, performance and credit analysis, and a
+least-privilege check. Each one states the edition, role and cost it needs at the top.
 
 Check the result:
 
@@ -106,7 +111,7 @@ python -m retailflow.generate --release initial
 python -m retailflow.pipeline          # prints "running in SNOWFLAKE mode"
 
 python -m retailflow.generate --release incremental
-python -m retailflow.pipeline          # loads only the 2 new files
+python -m retailflow.pipeline          # loads only the 3 new files
 python -m retailflow.pipeline          # loads nothing: idempotency check
 ```
 
@@ -140,18 +145,10 @@ may be empty right after the first run.
 
 ## What to validate on the first real run
 
-These parts are Snowflake-specific and so far only tested locally or against a fake
-connector:
-
-- [ ] Scripts 01–03 run cleanly as `ACCOUNTADMIN` and the grants are sufficient
-- [ ] Key-pair sign-in for `RETAILFLOW_SVC` from Python and dbt
-- [ ] `PUT` to `@RAW.LANDING_STAGE` and `COPY INTO` with the `METADATA$FILE_ROW_NUMBER` transform
-- [ ] Transaction rollback on a row-count mismatch
-- [ ] dbt-snowflake build: `TRY_TO_TIMESTAMP_NTZ` parsing, `MERGE` incremental, query tags, grant on `quarantine_sales`
-- [ ] Future grants let the analyst read newly created mart tables
-- [ ] Dashboard Pipeline Operations page: `SHOW WAREHOUSES`, query history, metering history, resource monitor
-- [ ] Resource monitor notifications arrive by email
-- [ ] The 5 live tests in `tests/snowflake/` pass
+Nothing Snowflake-specific has run on a live account yet. The step-by-step run sheet, with
+expected results and a column to record what you saw, is
+[snowflake-validation-checklist.md](snowflake-validation-checklist.md). It also covers secure
+authentication for humans, the service user and GitHub Actions.
 
 ## Troubleshooting
 
