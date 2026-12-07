@@ -147,3 +147,27 @@ def test_fault_after_copy_rolls_back_without_ledger_update(monkeypatch, tmp_path
         loader.load_file("sales", path, "b-1", record)
     kinds = [sql.split()[0].upper() for sql, _ in holder["conn"].log]
     assert kinds == ["PUT", "BEGIN", "COPY", "ROLLBACK"]
+
+
+SCRIPTS = sorted((Path(__file__).resolve().parents[2] / "snowflake").glob("*.sql"))
+
+
+def _created(kind: str) -> set[str]:
+    pattern = rf"^CREATE (?:OR REPLACE )?{kind} (?:IF NOT EXISTS )?(\w+)"
+    return {
+        name.upper() for path in SCRIPTS for name in re.findall(pattern, path.read_text(), re.M)
+    }
+
+
+@pytest.mark.parametrize("kind", ["ROLE", "DATABASE", "WAREHOUSE", "USER", "RESOURCE MONITOR"])
+def test_teardown_removes_every_account_level_object(kind):
+    teardown = next(p for p in SCRIPTS if p.name.startswith("99_")).read_text()
+    dropped = {name.upper() for name in re.findall(rf"DROP {kind} IF EXISTS (\w+)", teardown)}
+    assert _created(kind) and _created(kind) <= dropped
+
+
+def test_demo_scripts_say_they_have_not_run_on_snowflake():
+    """Scripts 06+ were written without an account. Each says so until it is validated."""
+    for path in SCRIPTS:
+        if path.name[:2].isdigit() and 6 <= int(path.name[:2]) < 99:
+            assert "NOT YET RUN ON SNOWFLAKE" in path.read_text(), path.name
