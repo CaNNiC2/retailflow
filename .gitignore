@@ -12,19 +12,20 @@ venv/
 *.p8
 *.pem
 rsa_key*
-profiles.yml
-!dbt/retailflow/profiles.example.yml
+dbt/.user.yml
+
 
 # Generated data and local warehouse
 data/landing/
 data/*.duckdb
 data/*.duckdb.wal
 data/manifest*.json
+data/drills/
 
 # dbt artifacts
-dbt/retailflow/target/
-dbt/retailflow/dbt_packages/
-dbt/retailflow/logs/
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
 logs/
 
 # OS / editors

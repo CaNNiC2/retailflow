@@ -1,0 +1,92 @@
+version: 2
+
+models:
+  - name: stg_stores
+    description: Cleaned store master, one row per store.
+    columns:
+      - name: store_id
+        data_tests: [unique, not_null]
+      - name: region
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Central, North, South, East, West]
+
+  - name: stg_product_versions
+    description: >
+      Every dated version of every product, as delivered in the product files. One row per
+      product and effective_from date; a resent file keeps the latest load.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [product_id, effective_from]
+    columns:
+      - name: product_id
+        data_tests: [not_null]
+      - name: effective_from
+        description: Date from which the source says this version applies (valid time).
+        data_tests: [not_null]
+  - name: stg_products
+    description: Current version of each product, cleaned, with canonical categories (mapped via the category_mapping seed).
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: category
+        description: Canonical category. 'Unmapped' means a new spelling needs adding to the seed.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Electronics, Grocery, Home & Kitchen, Clothing, Beauty, Sports, Toys, Books]
+      - name: list_price
+        data_tests: [not_null, positive_value]
+      - name: unit_cost
+        data_tests: [not_null, positive_value]
+
+  - name: stg_customers
+    description: Cleaned customers. Missing city / tier are labelled 'Unknown' / 'unknown'.
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+      - name: loyalty_tier
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [bronze, silver, gold, platinum, unknown]
+
+  - name: stg_sales
+    description: >
+      Typed sales rows, one per raw row (duplicates and invalid rows still present).
+      Values that cannot be parsed are NULL and handled in int_sales_validated.
+    columns:
+      - name: transaction_id
+        data_tests: [not_null]
+      - name: payment_method
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [card, cash, mobile_wallet, gift_card, unknown]
+
+seeds:
+  - name: category_mapping
+    description: Maps every known spelling of a category (lower-cased, trimmed) to its canonical name.
+    columns:
+      - name: raw_category
+        data_tests: [unique, not_null]
+
+unit_tests:
+  - name: test_stg_sales_cleans_inconsistent_formats
+    description: Mixed timestamp formats, '$' prices, padded ids and payment spellings are normalised; garbage becomes NULL.
+    model: stg_sales
+    given:
+      - input: source('raw', 'sales')
+        rows:
+          - {transaction_id: T1, transaction_ts: "2025-03-04 10:22:11", store_id: " s006", customer_id: C00001, product_id: P0001, quantity: "2", unit_price: "$12.50", discount_pct: "0.10", payment_method: "Debit Card"}
+          - {transaction_id: T2, transaction_ts: "04/03/2025 10:22", store_id: S006, customer_id: "", product_id: P0001, quantity: "two", unit_price: "N/A", discount_pct: "0", payment_method: "mobile-wallet"}
+          - {transaction_id: T3, transaction_ts: "2025-03-04T10:22:11", store_id: S006, customer_id: C00002, product_id: P0001, quantity: "1", unit_price: "9.99", discount_pct: "0", payment_method: "bitcoin"}
+          - {transaction_id: T4, transaction_ts: "yesterday", store_id: S006, customer_id: C00002, product_id: P0001, quantity: "1", unit_price: "9.99", discount_pct: "0", payment_method: " CASH"}
+    expect:
+      rows:
+        - {transaction_id: T1, transaction_ts: "2025-03-04 10:22:11", store_id: S006, customer_id: C00001, quantity: 2, unit_price: 12.50, payment_method: card}
+        - {transaction_id: T2, transaction_ts: "2025-03-04 10:22:00", store_id: S006, customer_id: null, quantity: null, unit_price: null, payment_method: mobile_wallet}
+        - {transaction_id: T3, transaction_ts: "2025-03-04 10:22:11", store_id: S006, customer_id: C00002, quantity: 1, unit_price: 9.99, payment_method: unknown}
+        - {transaction_id: T4, transaction_ts: null, store_id: S006, customer_id: C00002, quantity: 1, unit_price: 9.99, payment_method: cash}

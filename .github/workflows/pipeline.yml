@@ -1,0 +1,139 @@
+# Scheduled and manual pipeline runs.
+#
+# Demo mode (default): generates the synthetic data and runs the full pipeline on DuckDB inside
+# the runner. Costs nothing and shows the orchestration end to end.
+#
+# Snowflake mode: runs against a real account. It is OFF by default and only runs when the
+# repository variable RETAILFLOW_SNOWFLAKE_ENABLED is set to "true" AND the secrets below exist.
+# Scheduled runs use Snowflake only when that variable is "true"; otherwise they run the demo.
+#
+#   Secrets:   SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER, SNOWFLAKE_PRIVATE_KEY (PEM text),
+#              SNOWFLAKE_PRIVATE_KEY_PASSPHRASE (optional), RETAILFLOW_ALERT_WEBHOOK_URL (optional)
+#   Variables: RETAILFLOW_SNOWFLAKE_ENABLED, RETAILFLOW_NOTIFY_ON (failure | always | never)
+name: Pipeline
+
+on:
+  schedule:
+    - cron: "30 5 * * *" # daily at 05:30 UTC
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "demo = DuckDB in the runner, snowflake = live account (must be enabled)"
+        type: choice
+        options: [demo, snowflake]
+        default: demo
+
+permissions:
+  contents: read
+
+# Never two pipeline runs at once. A new run waits for the current one instead of cancelling
+# it: cancelling mid-load is safe (one transaction per file) but wastes the work done.
+# The OPS.PIPELINE_LOCK table covers runs started outside GitHub Actions.
+concurrency:
+  group: retailflow-pipeline
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Pipeline (${{ github.event_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DO_NOT_TRACK: "1"
+      RETAILFLOW_TRIGGER: ${{ github.event_name == 'schedule' && 'schedule' || 'manual' }}
+      RETAILFLOW_NOTIFY_ON: ${{ vars.RETAILFLOW_NOTIFY_ON || 'failure' }}
+      RETAILFLOW_ALERT_WEBHOOK_URL: ${{ secrets.RETAILFLOW_ALERT_WEBHOOK_URL }}
+      RETAILFLOW_MAX_ATTEMPTS: "3"
+      RETAILFLOW_RETRY_DELAY_S: "10"
+    steps:
+      - name: Choose mode
+        id: mode
+        env:
+          REQUESTED: ${{ github.event.inputs.mode || 'auto' }}
+          SNOWFLAKE_ENABLED: ${{ vars.RETAILFLOW_SNOWFLAKE_ENABLED }}
+        run: |
+          if [ "$REQUESTED" = "snowflake" ] && [ "$SNOWFLAKE_ENABLED" != "true" ]; then
+            echo "::error::Snowflake runs are disabled. Set the repository variable RETAILFLOW_SNOWFLAKE_ENABLED=true and add the secrets first."
+            exit 1
+          fi
+          if [ "$REQUESTED" = "snowflake" ] || { [ "$REQUESTED" = "auto" ] && [ "$SNOWFLAKE_ENABLED" = "true" ]; }; then
+            mode=snowflake
+          else
+            mode=demo
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "RETAILFLOW_MODE=$mode" >> "$GITHUB_ENV"
+          echo "Running in $mode mode"
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Write the Snowflake private key to a temporary file
+        if: steps.mode.outputs.mode == 'snowflake'
+        env:
+          SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$SNOWFLAKE_PRIVATE_KEY" > "$RUNNER_TEMP/rsa_key.p8"
+          echo "SNOWFLAKE_PRIVATE_KEY_PATH=$RUNNER_TEMP/rsa_key.p8" >> "$GITHUB_ENV"
+
+      # The generator is deterministic (fixed seed), so files that were loaded by an earlier
+      # run have the same checksum and are skipped by the file ledger.
+      - name: Generate landing files
+        run: python -m retailflow.generate --release all
+
+      - name: Run pipeline (ingest, source freshness, dbt build, store results)
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+          SNOWFLAKE_WAREHOUSE: RETAILFLOW_WH
+          SNOWFLAKE_DATABASE: RETAILFLOW
+        run: |
+          set +e
+          python -m retailflow.pipeline --trigger "$RETAILFLOW_TRIGGER"
+          rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice::Skipped: another pipeline run holds the lock."
+            exit 0
+          fi
+          exit "$rc"
+
+      - name: Add run history to the job summary
+        if: always()
+        env:
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+          SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+          SNOWFLAKE_WAREHOUSE: RETAILFLOW_WH
+          SNOWFLAKE_DATABASE: RETAILFLOW
+        run: |
+          {
+            echo "### Recent pipeline runs (${RETAILFLOW_MODE})"
+            python -m retailflow.run_tracking --last 10 --json pipeline_runs.json
+          } >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not read run history"
+
+      - name: Remove the private key
+        if: always() && steps.mode.outputs.mode == 'snowflake'
+        run: rm -f "$RUNNER_TEMP/rsa_key.p8"
+
+      - name: Upload run artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-run-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            pipeline_runs.json
+            dbt/target/run_results.json
+            dbt/target/sources.json
+            dbt/logs/dbt.log

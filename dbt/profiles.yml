@@ -1,0 +1,44 @@
+# dbt connection profiles. This file contains NO secrets: every value comes from environment
+# variables (see ../.env.example). Never write credentials into this file.
+#
+#   demo           local DuckDB file, used by the demo pipeline and CI
+#   snowflake      real Snowflake account, key-pair auth, RETAILFLOW_TRANSFORMER role
+#   snowflake_dev  the RETAILFLOW_DEV clone (snowflake/08_dev_prod_isolation.sql), developer role.
+#                  Same key-pair auth; set SNOWFLAKE_DEV_USER to your own user.
+#
+# Select with DBT_TARGET=demo|snowflake (the pipeline sets it from RETAILFLOW_MODE).
+retailflow:
+  target: "{{ env_var('DBT_TARGET', 'demo') }}"
+  outputs:
+    demo:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', '../data/retailflow.duckdb') }}"
+      threads: 4
+
+    snowflake:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', '') }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH', '') }}"
+      private_key_passphrase: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PASSPHRASE', '') }}"
+      role: "{{ env_var('SNOWFLAKE_TRANSFORMER_ROLE', 'RETAILFLOW_TRANSFORMER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'RETAILFLOW_WH') }}"
+      database: "{{ env_var('SNOWFLAKE_DATABASE', 'RETAILFLOW') }}"
+      schema: STAGING
+      threads: 4
+      query_tag: retailflow_dbt
+      client_session_keep_alive: false
+
+    snowflake_dev:
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_DEV_USER', env_var('SNOWFLAKE_USER', '')) }}"
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH', '') }}"
+      private_key_passphrase: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PASSPHRASE', '') }}"
+      role: "{{ env_var('SNOWFLAKE_DEV_ROLE', 'RETAILFLOW_DEVELOPER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'RETAILFLOW_WH') }}"
+      database: "{{ env_var('SNOWFLAKE_DEV_DATABASE', 'RETAILFLOW_DEV') }}"
+      schema: STAGING
+      threads: 4
+      query_tag: retailflow_dbt_dev
+      client_session_keep_alive: false

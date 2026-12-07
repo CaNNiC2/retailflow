@@ -1,0 +1,45 @@
+name: retailflow
+version: "1.0.0"
+config-version: 2
+profile: retailflow
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Calendar range for dim_date; covers the synthetic data with room for late arrivals.
+  date_spine_start: "2024-01-01"
+  date_spine_end: "2027-01-01"
+  # fct_sales reprocesses rows loaded up to this many hours before its newest row.
+  incremental_lookback_hours: 72
+  # Batch quality gate: a sales file with more invalid rows than this blocks publishing.
+  max_invalid_rate_per_file: 0.05
+  min_rows_for_invalid_rate: 50
+
+models:
+  retailflow:
+    +query_tag: retailflow_dbt          # Snowflake only: tags every dbt query for cost tracking
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: view
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  retailflow:
+    +schema: staging
+
+data_tests:
+  retailflow:
+    +store_failures: false
+
+flags:
+  send_anonymous_usage_stats: false

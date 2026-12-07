@@ -1,0 +1,21 @@
+# Observed history of the product master (dbt snapshot, check strategy).
+#
+# dim_products_history is built from the dates the source puts on each version (business
+# "valid time"). This snapshot records something different: what the product master looked
+# like each time the pipeline ran ("transaction time"). It catches changes the source makes
+# in place without a new effective_from (for example a corrected cost), which the dated
+# history would silently overwrite. dbt_valid_from is the time the change was seen.
+#
+# Caveat: a snapshot only knows what it has observed. Two versions delivered between two runs
+# collapse into one change, and the history cannot be rebuilt from scratch, so the snapshot
+# table must be kept (it is not dropped by a full refresh).
+snapshots:
+  - name: products_snapshot
+    relation: ref('stg_products')
+    description: Observed changes to the current product master, one row per change seen.
+    config:
+      schema: snapshots
+      unique_key: product_id
+      strategy: check
+      check_cols: [product_name, category, brand, list_price, unit_cost, effective_from]
+      hard_deletes: invalidate

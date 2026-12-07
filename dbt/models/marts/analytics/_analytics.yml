@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: mart_daily_revenue
+    description: Revenue, cost and profit per day and store (additive measures).
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [date_day, store_id]
+  - name: mart_monthly_revenue
+    description: Chain-wide monthly revenue, gross margin, average transaction value and MoM growth.
+    columns:
+      - name: month_start
+        data_tests: [unique, not_null]
+  - name: mart_store_performance
+    description: Store league table with margin, revenue per m2 and revenue share.
+    columns:
+      - name: store_id
+        data_tests: [unique, not_null]
+  - name: mart_product_performance
+    description: Product league table.
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+  - name: mart_category_performance
+    description: Revenue, cost and gross margin per category.
+    columns:
+      - name: category
+        data_tests: [unique, not_null]
+      - name: gross_margin_pct
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: -1
+                max_value: 1
+  - name: mart_customer_behavior
+    description: Purchase frequency, value and recency per known customer.
+    columns:
+      - name: customer_id
+        data_tests: [unique, not_null]
+      - name: frequency_segment
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [loyal, regular, occasional]
+  - name: mart_data_quality_summary
+    description: Counts of raw, duplicate, quarantined (by reason) and valid records.
+    columns:
+      - name: measure
+        data_tests: [unique, not_null]
+  - name: mart_quarantine_corrections
+    description: >
+      Audit trail of quarantine corrections with each transaction's current status
+      (published, pending_load, still_quarantined).
+    columns:
+      - name: correction_id
+        data_tests: [unique, not_null]
+      - name: current_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [published, pending_load, still_quarantined, superseded]
