@@ -398,27 +398,17 @@ with synthetic retail data.
 
 ![Pipeline Operations](docs/screenshots/03-pipeline-operations.png)
 
-<details>
-<summary>Business Overview</summary>
+#### Business Overview
 
 ![Business Overview](docs/screenshots/01-business-overview.png)
 
-</details>
-
-<details>
-<summary>Product History (SCD Type 2)</summary>
+#### Product History (SCD Type 2)
 
 ![Product History](docs/screenshots/04-product-history.png)
 
-</details>
-
-<details>
-<summary>dbt Model Lineage</summary>
+#### dbt Model Lineage
 
 ![Lineage](docs/screenshots/05-lineage.png)
-
-</details>
-
 
 ## Getting started (demo mode)
 
@@ -544,4 +534,3 @@ connecting) on every push and pull request.
 - [docs/operations-runbook.md](docs/operations-runbook.md): what to do when something breaks
 - [docs/failure-scenarios.md](docs/failure-scenarios.md): the nine failure drills and their latest results
 - [docs/snowflake-validation-checklist.md](docs/snowflake-validation-checklist.md): what to verify on a live account
-- [docs/interview-guide.md](docs/interview-guide.md): concepts and practice questions
