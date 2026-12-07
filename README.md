@@ -8,17 +8,51 @@ It is a portfolio project for junior Snowflake Data Engineer / Data Ops roles, s
 on things those jobs care about: reliable and idempotent loads, data quality, cost control,
 least-privilege access, monitoring and documentation.
 
-> **Status: Snowflake code written, not yet run against a Snowflake account.**
-> Everything in this repository runs end to end in **demo mode**, which uses a local DuckDB
-> file in place of Snowflake so the project works without an account. The Snowflake path
-> (setup SQL, `PUT` + `COPY INTO` loader, dbt-snowflake target, dashboard queries) is
-> implemented and covered by contract tests, but has not been executed against a live
-> account yet. [docs/snowflake-setup.md](docs/snowflake-setup.md) explains how to do that on
-> a free trial, and [docs/snowflake-validation-checklist.md](docs/snowflake-validation-checklist.md)
-> lists every Snowflake-specific behaviour still to verify, with the expected result.
+> **Status: Core pipeline validated on live Snowflake (December 7, 2026).**
+> Initial ingestion, incremental ingestion, idempotency, dbt transformations,
+> RSA authentication, RBAC, warehouse monitoring and all five dashboard pages
+> have been exercised against a real Snowflake trial account.
+> Demo mode remains available through DuckDB without a Snowflake account.
+> Optional operational demonstrations are documented separately and remain
+> unverified where noted.
+
+## Live validation results
+
+| Metric | Verified result |
+| --- | ---: |
+| Raw sales records | 50,708 |
+| Valid unique transactions | 49,528 |
+| Duplicate sales records | 708 |
+| Quarantined transactions | 472 |
+| Products / historical versions | 500 / 550 |
+| CSV files ingested | 17 |
+| Total source rows ingested | 56,283 |
+| Initial pipeline | 99.67 s |
+| Incremental pipeline | 64.39 s |
+| Idempotent rerun | 55.79 s |
+| dbt models | 23 |
+| dbt build results (each run) | 121 pass, 3 expected warnings |
+| Local Python tests | 91 passed |
+| Live Snowflake tests | 19 passed |
+| RBAC access matrix | 14/14 passed |
+| Warehouse | X-Small |
+| Auto-suspend | 60 seconds |
+| Monthly resource monitor quota | 5 credits |
+
+All three live pipeline runs completed successfully.
+The final warehouse counts matched the local DuckDB results exactly.
+The unchanged-input rerun loaded zero additional files or records.
+
+The 19 live tests were rerun successfully after correcting test configuration,
+role visibility assertions and deprecated connector parameters, with no warnings
+on the final test run.
+
+See the [live validation checklist](docs/snowflake-validation-checklist.md)
+for verified and outstanding operational checks.
 
 ## Contents
 
+- [Live validation results](#live-validation-results)
 - [Business problem](#business-problem)
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
@@ -279,8 +313,9 @@ matched the generator manifest exactly: 50,708 raw rows = 708 duplicates + 472 q
 
 ## Snowflake operations features
 
-All of these are in [`snowflake/`](snowflake) and [`dbt/`](dbt); they are written for
-Snowflake but have **not yet been executed on a live account**.
+Core infrastructure, ingestion, RBAC, authentication and warehouse monitoring have
+been validated on live Snowflake. Additional operational demonstrations in
+[`snowflake/`](snowflake) remain unverified unless noted in the validation checklist.
 
 - **Warehouse sizing and cost**: one X-Small warehouse, `AUTO_SUSPEND = 60`,
   `AUTO_RESUME = TRUE`, 30-minute statement timeout.
@@ -419,10 +454,10 @@ RETAILFLOW_SNOWFLAKE_TESTS=1 pytest -m snowflake   # live account only
 | Local integration (27 tests) | ingestion idempotency, rejected files, row reconciliation; full pipeline initial + incremental + re-run on DuckDB with dbt build, manifest reconciliation, late arrivals, SCD2 history and snapshot; each of the five dashboard pages renders | pass |
 | dbt (124 nodes in `dbt build`) | 96 data tests, 3 unit tests, 23 models, 1 seed, 1 snapshot | 121 pass, 3 warn by design |
 | Failure drills (9 scenarios) | `python -m retailflow.scenarios`, see [failure-scenarios.md](docs/failure-scenarios.md) | 9 pass |
-| Snowflake live (19 tests) | objects exist, warehouse settings, stage `PUT`/read, `dbt debug`, and a 14-case least-privilege access matrix | **skipped: not yet run against an account** |
+| Snowflake live (19 tests) | objects exist, warehouse settings, stage `PUT`/read, `dbt debug`, and a 14-case least-privilege access matrix | **19 passed on live Snowflake** |
 
-Latest full run, from a fresh clone: 91 passed, 19 skipped (the live Snowflake tests) in
-4 min 34 s.
+Local validation: 91 passed, 19 live tests skipped by default.
+Separate live validation: 19 passed, 91 deselected.
 
 GitHub Actions ([ci.yml](.github/workflows/ci.yml)) runs ruff, the unit and integration
 suites, and `dbt parse --target snowflake` (which compiles the Snowflake project without
@@ -443,8 +478,9 @@ connecting) on every push and pull request.
 
 ## Limitations
 
-- **Not yet validated on Snowflake.** The Snowflake SQL, loader and dashboard queries follow
-  the documentation but have only been tested locally (DuckDB) and against a fake connector.
+- Core Snowflake integration is validated. Time Travel, zero-copy cloning,
+  development isolation, live failure drills and Snowflake-mode GitHub Actions
+  remain unverified on a live account.
 - The data is synthetic. Its distributions are plausible, not realistic, so the business
   numbers on the dashboard mean nothing.
 - One product per transaction keeps the model simple; real POS data has baskets with many
@@ -460,8 +496,9 @@ connecting) on every push and pull request.
 
 ## Future improvements
 
-- Run the [validation checklist](docs/snowflake-validation-checklist.md) on a trial account,
-  record the results and add screenshots of the dashboard and query history.
+- Complete the outstanding operational demonstrations in the
+  [validation checklist](docs/snowflake-validation-checklist.md).
+- Investigate unnecessary fact-model reprocessing on unchanged-input runs.
 - Run the dbt build per pull request in a zero-copy clone (slim CI with `state:modified+`).
 - SCD type 2 for customers.
 - Order header / order line model for multi-item baskets.
