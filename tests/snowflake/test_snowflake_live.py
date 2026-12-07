@@ -110,3 +110,43 @@ def test_dbt_can_connect_to_snowflake():
         text=True,
     )
     assert result.returncode == 0, result.stdout[-2000:]
+
+
+# Least-privilege matrix: (role, statement, allowed). Every statement that writes touches
+# zero rows (WHERE 1 = 0) or a probe table that is dropped again, so a grant that is too
+# wide shows up as a test failure without changing any data.
+ACCESS_MATRIX = [
+    ("loader", "SELECT COUNT(*) FROM {db}.RAW.SALES", True),
+    ("loader", "SELECT COUNT(*) FROM {db}.OPS.PIPELINE_RUNS", True),
+    ("loader", "SELECT COUNT(*) FROM {db}.MARTS.FCT_SALES", False),
+    ("loader", "DELETE FROM {db}.RAW.SALES WHERE 1 = 0", False),
+    ("loader", "CREATE TABLE {db}.MARTS.ACCESS_PROBE (x INT)", False),
+    ("transformer", "SELECT COUNT(*) FROM {db}.RAW.SALES", True),
+    ("transformer", "INSERT INTO {db}.RAW.STORES SELECT * FROM {db}.RAW.STORES WHERE 1 = 0", False),
+    ("transformer", "UPDATE {db}.OPS.PIPELINE_RUNS SET status = status WHERE 1 = 0", False),
+    ("analyst", "SELECT COUNT(*) FROM {db}.MARTS.FCT_SALES", True),
+    ("analyst", "SELECT COUNT(*) FROM {db}.OPS.INGESTION_RUNS", True),
+    ("analyst", "SELECT COUNT(*) FROM {db}.RAW.SALES", False),
+    ("analyst", "SELECT COUNT(*) FROM {db}.INTERMEDIATE.QUARANTINE_SALES", True),
+    ("analyst", "SELECT COUNT(*) FROM {db}.INTERMEDIATE.INT_SALES_VALIDATED", False),
+    ("analyst", "CREATE TABLE {db}.MARTS.ACCESS_PROBE (x INT)", False),
+]
+
+
+@pytest.mark.parametrize(("role", "statement", "allowed"), ACCESS_MATRIX)
+def test_access_matrix(sf, role, statement, allowed):
+    import snowflake.connector
+
+    sql = statement.format(db=sf.database)
+    with _connect(sf, getattr(sf, f"{role}_role")) as conn:
+        succeeded = False
+        try:
+            _rows(conn, sql)
+            succeeded = True
+        except snowflake.connector.errors.ProgrammingError:
+            succeeded = False
+        finally:
+            if "ACCESS_PROBE" in sql and succeeded:
+                # A role that could create the probe owns it, so it can drop it too.
+                _rows(conn, f"DROP TABLE IF EXISTS {sf.database}.MARTS.ACCESS_PROBE")
+    assert succeeded is allowed, f"{role} {'could not' if allowed else 'could'} run: {sql}"
